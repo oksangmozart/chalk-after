@@ -328,11 +328,16 @@ let player, enemies=[], bullets=[], gems=[], effects=[];
 // Apply one non-compounding multiplier to the original full XP threshold.
 let cowardMode=false;
 function experienceNeeded(currentLevel){
-  const base=currentLevel===1?8:Math.floor(8+currentLevel*4+currentLevel*currentLevel*.18);
-  const multiplier=currentLevel>=20?4:currentLevel>=15?3:currentLevel>=10?2:1;
-  return base*multiplier*(cowardMode ? 0.8 : 1);
+  const L=Math.max(1,currentLevel);
+  const anchors=[[1,8],[10,132],[15,324]];
+  let base=L<=25?350:L<=35?420:L<=40?500:500+10*(L-40);
+  for(let i=1;i<anchors.length;i++){
+    const [a,x]=anchors[i-1], [b,y]=anchors[i];
+    if(L<=b){base=x+(y-x)*(L-a)/(b-a);break;}
+  }
+  return Math.round(base)*(cowardMode ? 0.8 : 1);
 }
-function quizzesNeeded(targetLevel){return targetLevel%2===0?0:Math.min(5,1+Math.floor(targetLevel/5));}
+function quizzesNeeded(targetLevel){return targetLevel%2===0?0:1;}
 let time=0, kills=0, level=1, xp=0, xpNeed=experienceNeeded(1);
 const WAVE_SECONDS=25, BOSS_WAVE_INTERVAL=3, SPECIAL_WAVE_INTERVAL=5;
 // Only ordinary pursuit speed is reduced; preserve the former boss-dash calculation.
@@ -346,7 +351,7 @@ const MAX_ENEMIES=150, MAX_RANGE=200;
 // even when the player's starting stats are changed.
 const DIFFICULTY_RANGE_REFERENCE=180, DIFFICULTY_DAMAGE_REFERENCE=9;
 let spawnClock=0,shotClock=0,nextBossWave=BOSS_WAVE_INTERVAL,wave=0;
-let nextSpecialWave=SPECIAL_WAVE_INTERVAL,specialDrop=null;
+let nextSpecialWave=SPECIAL_WAVE_INTERVAL,specialDrops=[];
 let announceUntil=0,growthUntil=0,walk=0,stride=0,previousWalk=0,previousStride=0,lastHud=0,gameTick=0;
 const keys=new Set();let pointer=null,joy={x:0,y:0,dx:0,dy:0},input={x:0,y:0};
 function clearInput(){keys.clear();pointer=null;joy.dx=joy.dy=0;input.x=input.y=0;}
@@ -364,7 +369,7 @@ function reset() {
   buffs={attack:0,speed:0,shield:0};
   time=0; kills=0; level=1; xp=0; xpNeed=experienceNeeded(1);
   spawnClock=.2; shotClock=0; itemClock=12; wave=0; nextBossWave=BOSS_WAVE_INTERVAL;
-  nextSpecialWave=SPECIAL_WAVE_INTERVAL;specialDrop=null;
+  nextSpecialWave=SPECIAL_WAVE_INTERVAL;specialDrops=[];
   walk=0;stride=0;previousWalk=0;previousStride=0;lastHud=0;gameTick=0;announceUntil=0;growthUntil=0;
   $('growthNotice').hidden=true;
   questionDeck=shuffle(ALL_QUESTIONS); runCorrect.clear(); quizCycle=0; activeQuestion=null; questionAnswered=false; quizRequired=0; quizCorrect=0; quizWrong=0; roundCompleted.clear();
@@ -382,7 +387,35 @@ function setMode(next) {
     $(screen+'Panel').hidden = next !== (screen==='pause' ? 'paused' : screen);
   }
 }
-function startGame(coward=false){cowardMode=coward;reset();setMode('playing');$('moveHint').hidden=false;updateHUD();announce('하굣길 미션 시작!');}
+
+let impactAudio=null, impactSample=null, impactLoading=false, impactVoices=0;
+function unlockImpactAudio(){
+ try {
+  const AC=window.AudioContext||window.webkitAudioContext;
+  if(!AC)return;
+  if(!impactAudio)impactAudio=new AC();
+  if(impactAudio.state==='suspended')impactAudio.resume().catch(()=>{});
+  if(!impactSample&&!impactLoading){
+   impactLoading=true;
+   const raw=atob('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egGKAZsBqwG7AcwB3QHuAf4BDAIaAicCNQJDAlACXAJnAnECegKDAosCkgKYAp8CpAKpAqwCrwKxArICsgKxAq8CrQKrAqoCqgKrAqoCqAKlAqECnAKWAo8CiAJ/AnQCaAJbAk8CQwI2AikCGwIOAv8B8AHhAdEBwQGwAZ4BiwF5AWYBVAFCAS8BHAEJAfcA5QDSAL8ArACYAIQAcABcAEgAMwAgAAwA+v/n/9b/xf+z/6L/kP9+/27/Xv9P/0D/Mf8i/xP/A//z/uT+1P7G/rn+rf6g/pT+if5+/nP+af5f/lb+Tv5G/j7+N/4w/in+I/4d/hf+Ef4M/gf+Av7+/fr99/30/fL98P3w/e/98P3w/fH98v3z/fT99f33/fr9/f0B/gT+CP4N/hH+F/4d/iP+Kv4w/jj+P/5I/lD+Wf5j/m3+d/6C/o3+mP6j/q/+u/7H/tP+4P7t/vr+B/8V/yL/MP8//0//Xv9t/33/jP+c/6v/u//K/9j/5//2/wMAEgAgAC4APgBNAFwAawB7AIoAmQCoALYAxQDTAOAA7QD6AAYBEgEdASgBMwE+AUcBUQFbAWQBbgF3AX8BhwGPAZYBnQGiAacBrAGwAbMBtwG6AbwBvwHBAcMBwwHEAcQBxAHDAcIBvwG8AbgBtAGwAasBpwGiAZ4BmAGSAYwBhgGAAXkBcwFsAWQBXQFUAUwBQwE6ATIBKQEgARcBDgEEAfoA8ADlANoAzwDEALkArgCiAJYAigB+AHIAZgBbAFEARwA9ADQAKgAgABYACwACAPn/7//l/9v/0f/H/77/tf+s/6P/mv+S/4n/gf96/3L/a/9k/1z/Vf9P/0j/Qv88/zb/MP8r/yf/Iv8e/xv/F/8U/xD/Df8L/wj/Bv8D/wH///79/vz++/77/vv++/77/vv+/P78/v3+//4B/wP/Bf8H/wr/Df8Q/xT/F/8b/x//JP8o/y3/Mf82/zv/QP9F/0r/UP9W/1z/Yf9n/23/c/95/3//hv+M/5L/mP+f/6X/q/+y/7j/vv/E/8r/z//V/9v/4P/m/+v/8f/2//v/AAAFAAoADwATABgAHAAgACQAKAAsAC8AMwA3ADoAPQBAAEMARQBIAEsATQBPAFIAVABWAFcAWQBaAFsAXABdAF4AXwBfAGAAYABgAGEAYQBhAGEAYQBgAGAAXwBfAF4AXQBdAFwAWwBaAFkAVwBWAFUAUwBSAFAATwBNAEsASgBIAEYARABDAEEAPwA9ADsAOQA3ADUAMwAxAC8ALQArACkAJwAlACMAIQAfAB0AGwAaABgAFgAUABMAEQAPAA4ADAALAAkACAAGAAUABAADAAIAAQAAAAAA///+//7//f/8//z/+//7//v/+v/6//r/+v/6//r/+v/6//r/+//7//v//P/8//3//f/+//7///8AAAAA');
+   const bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+   impactAudio.decodeAudioData(bytes.buffer,buffer=>{impactSample=buffer;impactLoading=false;},()=>{impactLoading=false;});
+  }
+ }catch(e){}
+}
+function playImpactHit(){
+ if(!impactSample||!impactAudio||impactAudio.state!=='running')return;
+ try{
+  const source=impactAudio.createBufferSource(),gain=impactAudio.createGain();
+  source.buffer=impactSample;source.playbackRate.value=.92+Math.random()*.16;
+  gain.gain.value=.24/Math.sqrt(1+impactVoices);
+  source.connect(gain);gain.connect(impactAudio.destination);impactVoices++;
+  source.onended=()=>{impactVoices--;source.disconnect();gain.disconnect();};source.start();
+ }catch(e){}
+}
+document.addEventListener('pointerup',unlockImpactAudio,{passive:true});
+
+function startGame(coward=false){unlockImpactAudio();cowardMode=coward;reset();setMode('playing');$('moveHint').hidden=false;updateHUD();announce('하굣길 미션 시작!');}
 function showMenu(){reset();setMode('menu');updateRecords();}
 $('start').addEventListener('click',()=>startGame(false));$('cowardStart').addEventListener('click',()=>startGame(true));$('retry').addEventListener('click',()=>startGame(cowardMode));
 $('pause').addEventListener('click',()=>{if(mode==='playing')setMode('paused');});$('resume').addEventListener('click',()=>setMode('playing'));$('quit').addEventListener('click',showMenu);$('home').addEventListener('click',showMenu);
@@ -515,16 +548,16 @@ function updateQuizHeader() {
   $('quizLevel').textContent = '레벨 '+(level+1)+' 도전 · '+Math.min(quizRequired,quizCorrect+1)+'/'+quizRequired+' 문제 · 오답 '+quizWrong+'/'+QUIZ_WRONG_LIMIT+' · '+activeQuestion.title;
 }
 
-function showQuestion() {
+function showQuestion(retry=false) {
   document.activeElement?.blur?.();
-  activeQuestion = nextQuestion();
+  if(!retry) activeQuestion = nextQuestion();
   questionAnswered = false;
   setMode('quiz');
   updateQuizHeader();
   $('quizPrompt').textContent = activeQuestion.prompt;
   $('quizFeedback').textContent = '';
   $('quizNext').hidden = true;
-  $('quizNext').textContent = '새 문제 풀기';
+  $('quizNext').textContent = '다시 풀기';
   $('quizChoices').replaceChildren();
   const presented=activeQuestion;
   for (const answer of activeQuestion.options) {
@@ -567,8 +600,8 @@ function answerQuestion(answer) {
     $('quizFeedback').textContent=feedback+' 오답 2회로 레벨업 기회가 사라졌습니다. 필요 경험치 '+xpNeed+'를 소모했으며 능력은 강화되지 않습니다.';
     $('quizNext').textContent='게임 계속하기';
   } else {
-    $('quizFeedback').textContent=feedback+' 한 번 더 틀리면 레벨업 기회가 사라집니다. 아직 맞히지 않은 문제에 도전하세요.';
-    $('quizNext').textContent='새 문제 풀기';
+    $('quizFeedback').textContent=feedback+' 한 번 더 틀리면 레벨업 기회가 사라집니다. 같은 문제에 다시 도전하세요.';
+    $('quizNext').textContent='다시 풀기';
   }
   for (const button of $('quizChoices').children) {
     button.disabled = true;
@@ -587,7 +620,7 @@ $('quizNext').addEventListener('click',()=>{
     setMode('playing');
     updateHUD();
   } else {
-    showQuestion();
+    showQuestion(true);
   }
 });
 
@@ -775,17 +808,20 @@ function difficultyAt(elapsed,p=player) {
   const power=Math.log2(Math.max(1,direct));
   const mobility=Math.max(0,p.speed/BASE_COMBAT.speed-1);
   const ramp=stage/(stage+5);
-  const hpBoost=stage>=9?1.5:1, spawnBoost=stage>=2?1.5:1;
-  // Normal mode: fixed reductions relative to v1.17.2 at 90s and 120s.
+  // Smooth, sublinear time scaling; no wave-triggered HP/spawn jumps.
+  const progress=Math.max(0,elapsed/WAVE_SECONDS);
+  const growth=progress<=4?progress:4+3*Math.log1p((progress-4)/3);
+  const smoothRamp=progress/(progress+5);
   const lateHp=cowardMode||elapsed<90?1:elapsed<120?.8:.7;
   const lateSpawn=cowardMode||elapsed<90?1:elapsed<120?.8:.5;
+  const spawnBoost=1+.25*Math.min(1,progress/2);
   return {
     stage,power,mobility,
-    hpMultiplier:lateHp*hpBoost*(1+.22*stage+.040*stage*stage)*Math.pow(2,power*(.17+.20*ramp)),
-    bossHpMultiplier:lateHp*hpBoost*(1+.29*stage+.050*stage*stage)*Math.pow(2,power*(.22+.22*ramp)),
+    hpMultiplier:lateHp*(1+.20*growth+.018*growth*growth)*Math.pow(2,Math.min(power,12)*(.12+.10*smoothRamp)),
+    bossHpMultiplier:lateHp*(1+.25*growth+.050*growth*growth)*Math.pow(2,Math.min(power,12)*(.15+.12*smoothRamp)),
     speedMultiplier:1+.040*stage+(.052+.032*ramp)*power+(.31+.28*ramp)*mobility,
     damageMultiplier:(1+.090*stage+.009*stage*stage)*(1+.035*power),
-    spawnRate:lateSpawn*spawnBoost*(.90+.164*stage+.0103*stage*stage)*(1+(.153+.05*ramp)*power+.06*mobility)*MONSTER_SPAWN_RATE_MULTIPLIER
+    spawnRate:(elapsed>=180?1.3:1)*lateSpawn*spawnBoost*(.90+.13*growth+.008*growth*growth)*(1+.10*Math.min(power,12)+.04*mobility)*MONSTER_SPAWN_RATE_MULTIPLIER
   };
 }
 function enemyStats(base,elapsed,boss,profile=difficultyAt(elapsed)) {
@@ -812,10 +848,10 @@ function reservePrioritySlot(limit=MAX_ENEMIES){
 }
 function spawn(type,boss=false,near=false,profile=difficultyAt(time)) {
   if(MONSTERS[type]?.special)return false; // only the scheduled fall creates special enemies
-  const limit=MAX_ENEMIES-(specialDrop?1:0);
+  const limit=MAX_ENEMIES-specialDrops.length;
   if (enemies.length>=limit && !boss) return false;
   // Preserve a slot for the special even in a pathological all-boss field.
-  if (boss&&!specialDrop&&!hasSpecial()&&enemies.filter(e=>e.boss&&!e.dead).length>=MAX_ENEMIES-1)return false;
+  if (boss&&!specialDrops.length&&!hasSpecial()&&enemies.filter(e=>e.boss&&!e.dead).length>=MAX_ENEMIES-1)return false;
   for (let attempt=0;attempt<40;attempt++) {
     const angle=rand(0,TAU);
     const size=Math.max(W,H);
@@ -836,15 +872,15 @@ function randomType() {
 
 // Pick a free nearby landing position once. The warning never follows the player.
 function scheduleSpecialDrop(){
-  if(specialDrop||hasSpecial())return false;
+  if(wave+1<16&&(specialDrops.length||hasSpecial()))return false;
   const phase=rand(0,TAU), radius=MONSTERS[SPECIAL_TYPE].r*.72;
   for (const distance of [26,32,38,46,58,72,88]) {
     for(let i=0;i<24;i++){
       const angle=phase+i*TAU/24;
       const x=player.x+Math.cos(angle)*distance,y=player.y+Math.sin(angle)*distance;
-      if(blocked(x,y,radius))continue;
-      if(!reservePrioritySlot())return false;
-      specialDrop={x,y,warnUntil:time+SPECIAL_WARNING,landAt:time+SPECIAL_WARNING+SPECIAL_FALL};
+      if(blocked(x,y,radius)||specialDrops.some(d=>Math.hypot(d.x-x,d.y-y)<radius*2))continue;
+      if(!reservePrioritySlot(MAX_ENEMIES-specialDrops.length))return false;
+      specialDrops.push({x,y,warnUntil:time+SPECIAL_WARNING,landAt:time+SPECIAL_WARNING+SPECIAL_FALL});
       announce('특수 몬스터 낙하!');
       return true;
     }
@@ -852,10 +888,10 @@ function scheduleSpecialDrop(){
   return false;
 }
 function updateSpecialDrop(profile){
-  if(!specialDrop||time+1e-8<specialDrop.landAt)return;
+  for(const specialDrop of specialDrops.filter(d=>time+1e-8>=d.landAt)){
   const {x,y}=specialDrop;
-  specialDrop=null;
-  if(hasSpecial()||!reservePrioritySlot())return;
+  specialDrops.splice(specialDrops.indexOf(specialDrop),1);
+  if((wave+1<16&&hasSpecial())||!reservePrioritySlot(MAX_ENEMIES-specialDrops.length))continue;
   enemies.push(createEnemy(SPECIAL_TYPE,x,y,profile));
   // Impact is visual only; the landed monster uses ordinary contact damage.
   effects.push({ring:true,x,y,r:SPECIAL_RADIUS,life:.32,max:.32,color:'#dc4257'});
@@ -863,9 +899,10 @@ function updateSpecialDrop(profile){
     const a=i*TAU/12;
     effects.push({x,y,vx:Math.cos(a)*60,vy:Math.sin(a)*60,life:.27,color:i%2?'#e5985e':'#bb485f'});
   }
+  }
 }
 function drawSpecialDrop(ox,oy){
-  if(!specialDrop)return;
+  for(const specialDrop of specialDrops){
   const x=specialDrop.x-ox,y=specialDrop.y-oy;
   const falling=time>=specialDrop.warnUntil;
   ctx.save();
@@ -887,12 +924,15 @@ function drawSpecialDrop(ox,oy){
     }
   }
   ctx.restore();
+  }
 }
 function drawFallingSpecial(ox,oy){
-  if(!specialDrop||time<specialDrop.warnUntil)return;
+  for(const specialDrop of specialDrops){
+  if(time<specialDrop.warnUntil)continue;
   const progress=clamp((time-specialDrop.warnUntil)/SPECIAL_FALL,0,1);
   const height=58*(1-progress*progress);
   drawMonster(ctx,{type:SPECIAL_TYPE,special:true,airborne:true,phase:0,flash:0},specialDrop.x-ox,specialDrop.y-oy-height,gameTick);
+  }
 }
 
 function followEnemy(enemy,dt) {
@@ -1092,6 +1132,7 @@ function updateBullets(dt) {
       for(const {enemy} of contacts) {
         if(enemy.dead) continue;
         hurtEnemy(enemy,bullet.damage);
+        playImpactHit();
         if(--bullet.hitsLeft===0) break;
         (bullet.hit??=new Set()).add(enemy);
       }
@@ -1134,8 +1175,9 @@ function update(dt){
    // Consume this scheduled wave regardless of whether a special is alive.
    // Never queue up skipped waves for later.
    const interval=SPECIAL_WAVE_INTERVAL;
-   nextSpecialWave=(Math.floor((wave+1)/interval)+1)*interval;
-   scheduleSpecialDrop();
+   nextSpecialWave=wave+1>=15?wave+2:(Math.floor((wave+1)/interval)+1)*interval;
+   const count=wave+1>=31?4:wave+1>=26?3:wave+1>=20?2:1;
+   for(let i=0;i<count;i++)scheduleSpecialDrop();
  }
  updateSpecialDrop(difficulty);
  if (wave+1>=nextBossWave) {
@@ -1153,7 +1195,7 @@ function update(dt){
    // Preserve elapsed spawn credit even when the interval becomes shorter
    // than one simulation step, without accumulating a backlog at capacity.
    const due=1+Math.floor(-spawnClock*difficulty.spawnRate);
-   const available=Math.max(0,MAX_ENEMIES-enemies.length-(specialDrop?1:0));
+   const available=Math.max(0,MAX_ENEMIES-enemies.length-specialDrops.length);
    for (let i=0;i<Math.min(available,due);i++) spawn(randomType(),false,time<8,difficulty);
    spawnClock+=due/difficulty.spawnRate;
  }
@@ -1209,13 +1251,11 @@ function drawPlayerEvolution(c,x,y,characterLevel,t) {
     const lift=Math.round(Math.sin(t*5)*1.5);
     for(const side of [-1,1]) {
       c.save();c.translate(x,y-11);c.scale(side,1);
-      const P=(a,b,w,h,color)=>pixel(c,a,b+lift,w,h,color);
-      P(5,-8,5,17,'#967b52');P(10,-13,5,22,'#967b52');
-      P(15,-17,5,21,'#967b52');P(20,-20,4,17,'#967b52');
-      P(6,-7,4,14,'#fff4d4');P(10,-12,4,17,'#fff4d4');
-      P(14,-15,5,15,'#fffbe9');P(19,-18,4,13,'#fffbe9');
-      P(13,-3,6,3,'#eac98f');P(10,2,5,3,'#eac98f');
-      P(7,6,4,2,'#d7b87e');P(21,-13,2,5,'#ffffff');
+      const feather=(d,fill)=>{const shape=new Path2D(d);c.save();c.translate(0,lift);c.fillStyle=fill;c.strokeStyle='#8b9bb2';c.lineWidth=.65;c.lineJoin='round';c.fill(shape);c.stroke(shape);c.restore();};
+      feather('M5 2 C8 -9 18 -15 29 -23 C29 -15 26 -8 21 -4 C27 -9 30 -12 32 -13 C31 -5 26 1 20 4 C25 1 28 0 30 0 C27 7 21 10 15 10 C19 10 21 11 23 12 C17 16 10 13 5 8 Z','#fffdf5');
+      feather('M7 3 C12 -3 19 -8 25 -15 C24 -7 19 -1 13 4 Z','#d9e4f0');
+      feather('M8 6 C14 3 21 0 26 -4 C23 3 17 7 11 9 Z','#e5edf5');
+      feather('M8 9 C13 8 19 7 23 5 C20 11 14 13 8 11 Z','#f2f5fa');
       c.restore();
     }
   }

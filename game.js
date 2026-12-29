@@ -1,0 +1,1320 @@
+'use strict';
+(()=>{
+const $=id=>document.getElementById(id), canvas=$('world'), ctx=canvas.getContext('2d',{alpha:false});
+const RESOLUTION=2;
+const TAU=Math.PI*2, TILE=320, clamp=(n,a,b)=>Math.max(a,Math.min(b,n)), dist=(a,b)=>Math.hypot(a.x-b.x,a.y-b.y), rand=(a,b)=>a+Math.random()*(b-a), fmt=t=>{const s=Math.max(0,Math.floor(t));return String(Math.floor(s/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0');};
+const pixel=(c,x,y,w,h,fill)=>{c.fillStyle=fill;c.fillRect(Math.floor(x),Math.floor(y),Math.ceil(w),Math.ceil(h));};
+function ellipse(c,x,y,w,h,color){c.fillStyle=color;c.beginPath();c.ellipse(x,y,w,h,0,0,TAU);c.fill();}
+function hash(x,y){let n=Math.imul(x,374761393)+Math.imul(y,668265263);n=Math.imul(n^(n>>>13),1274126177);return ((n^(n>>>16))>>>0)/4294967296;}
+function safeLoad(key,fallback){try{let v=localStorage.getItem(key);return v===null?fallback:JSON.parse(v);}catch(e){return fallback;}}
+function safeSave(key,value){try{localStorage.setItem(key,JSON.stringify(value));}catch(e){}}
+function tree(c,x,y,hue=0) {
+  const palettes=[['#44aa75','#6fca86','#a5e693'],['#5cb583','#94d794','#d5eaa2'],['#cc79a0','#eaaacc','#ffd5db']];
+  const [dark,mid,light]=palettes[hue];
+  ellipse(c,x+4,y+4,12,5,'#49958646');
+  pixel(c,x-2,y,4,9,'#9e7254');
+  pixel(c,x-9,y-11,19,15,dark);
+  pixel(c,x-12,y-7,24,10,dark);
+  pixel(c,x-9,y-14,17,12,mid);
+  pixel(c,x-6,y-14,12,6,light);
+  pixel(c,x-9,y-8,5,4,light);
+  pixel(c,x+3,y-6,7,5,mid);
+}
+function bench(c,x,y) {
+  pixel(c,x-11,y-2,25,7,'#718f8d52');
+  pixel(c,x-10,y-5,20,3,'#c18b5d');
+  pixel(c,x-10,y-1,20,3,'#d7a971');
+  pixel(c,x-9,y+1,2,5,'#6a8e90');
+  pixel(c,x+7,y+1,2,5,'#6a8e90');
+}
+function lamp(c,x,y) {
+  pixel(c,x+1,y+1,9,2,'#759b9b60');
+  pixel(c,x,y-15,2,18,'#6b8e98');
+  pixel(c,x-5,y-16,9,2,'#f7ecd1');
+  pixel(c,x-5,y-17,8,2,'#6e909f');
+}
+function squarePaving(c,x,y,w,h,base) {
+  pixel(c,x,y,w,h,base);
+  for (let row=y;row<y+h;row+=13) {
+    pixel(c,x,row,w,1,'#a29d982d');
+    for(let col=x+((row-y)%2)*8;col<x+w;col+=16) pixel(c,col,row,1,Math.min(13,y+h-row),'#a29d982d');
+  }
+}
+function lawn(c,x,y,w,h) {
+  pixel(c,x,y,w,h,'#aec4a2');
+  pixel(c,x+2,y+2,w-4,h-4,'#a8d98f');
+  for(let i=0;i<17;i++) {
+    const px=x+4+Math.floor(hash(x+i,y)*(w-7)),py=y+4+Math.floor(hash(x,y+i+2)*(h-7));
+    pixel(c,px,py,2,1,i%2?'#d6e9a8':'#8eca7c');
+  }
+}
+function fountain(c,x,y) {
+  ellipse(c,x+2,y+4,18,12,'#91ac9e65');
+  ellipse(c,x,y,18,11,'#f8ead0');
+  ellipse(c,x,y,14,8,'#73ced6');
+  ellipse(c,x,y,11,5,'#9ae5e6');
+  pixel(c,x-1,y-10,2,9,'#f3fbeb');
+  pixel(c,x-5,y-7,3,1,'#dbf8e7');
+  pixel(c,x+3,y-4,3,1,'#d1faf0');
+}
+function sideStreet(c,axis,position,width) {
+  const half=width/2;
+  if (axis==='x') {
+    pixel(c,position-half-3,38,width+6,244,'#f7ebd9');
+    pixel(c,position-half,36,width,248,'#91abb5');
+    for(let y=51;y<278;y+=20) pixel(c,position,y,1,9,'#eef2e4');
+    for(const y of [50,256]) for(let x=position-half+2;x<position+half-2;x+=5) pixel(c,x,y,3,10,'#f7f1db');
+  } else {
+    pixel(c,38,position-half-3,244,width+6,'#f7ebd9');
+    pixel(c,36,position-half,248,width,'#91abb5');
+    for(let x=51;x<278;x+=20) pixel(c,x,position,9,1,'#fff1cc');
+    for(const x of [51,259]) for(let y=position-half+2;y<position+half-2;y+=5) pixel(c,x,y,10,3,'#f7f1db');
+  }
+}
+function parkingLot(c,x,y) {
+  pixel(c,x,y,100,66,'#91a9af');
+  for(let col=0;col<=80;col+=20) pixel(c,x+5+col,y+5,1,21,'#f9f2db');
+  for(let col=0;col<=80;col+=20) pixel(c,x+5+col,y+40,1,20,'#f9f2db');
+  pixel(c,x+45,y+25,12,2,'#e8f2ec');pixel(c,x+49,y+21,2,9,'#e8f2ec');
+  for(const [dx,dy,color] of [[9,8,'#f19391'],[54,43,'#abe1d1'],[69,8,'#fdcf7b']]) {
+    pixel(c,x+dx+2,y+dy+2,12,18,'#385b6a50');
+    pixel(c,x+dx,y+dy,12,17,color);
+    pixel(c,x+dx+2,y+dy+3,8,4,'#5c92a9');
+    pixel(c,x+dx+2,y+dy+12,8,2,'#88b2b8');
+    pixel(c,x+dx+2,y+dy+15,3,1,'#fff0b6');
+  }
+}
+// Four zebra crossings at every continuous four-way road junction.
+const STREET_MARK='#f8f4e8', STOP_MARK='#ebece4';
+function intersectionCrossings(c){
+  for(const cx of [0,TILE])for(const cy of [0,TILE]){
+    const sx=cx===0?1:-1,sy=cy===0?1:-1;
+    const hy=cy+sy*48,vx=cx+sx*48;
+    // Stripe spacing is anchored to the intersection center, not the tile.
+    // Adjacent tiles therefore finish exactly the same full-width crosswalk.
+    for(let offset=-28;offset<=28;offset+=8){
+      pixel(c,cx+offset-2,hy-8,5,16,STREET_MARK);
+      pixel(c,vx-8,cy+offset-2,16,5,STREET_MARK);
+    }
+    pixel(c,cx-29,cy+sy*64-1,58,2,STOP_MARK);
+    pixel(c,cx+sx*64-1,cy-29,2,58,STOP_MARK);
+    // Tactile curb pads at each end of the crosswalk (walkway side).
+    const tx=cx+sx*36,ty=cy+sy*36;
+    pixel(c,tx-4,hy-8,8,16,'#eac15e');pixel(c,vx-8,ty-4,16,8,'#eac15e');
+    for(let n=-6;n<=6;n+=4){
+      pixel(c,tx-2,hy+n,2,2,'#c99742');pixel(c,vx+n,ty-2,2,2,'#c99742');
+    }
+    // Small traffic-signal cabinet on the corner, not within the crossing.
+    const gx=cx+sx*42,gy=cy+sy*42;
+    pixel(c,gx,gy-7,2,10,'#6d8589');pixel(c,gx-2,gy-12,6,7,'#4e646b');
+    pixel(c,gx,gy-11,2,2,'#ef7770');pixel(c,gx,gy-8,2,2,'#a9dc81');
+  }
+}
+function roadLaneMarkings(c,ix,iy){
+  // Road center lines lie on tile seams, with a gap at crossings.
+  for(let n=79;n<242;n+=24){
+    pixel(c,n,0,13,1,'#f7d786');pixel(c,n,TILE-1,13,1,'#f7d786');
+    pixel(c,0,n,1,13,'#f7d786');pixel(c,TILE-1,n,1,13,'#f7d786');
+  }
+  if(ix%3===0||iy%3===0) {
+    for(const x of [21,TILE-22]){
+      pixel(c,x,140,2,16,'#dce8df');pixel(c,x-3,140,8,2,'#dce8df');
+      pixel(c,x-2,138,6,2,'#dce8df');pixel(c,x,136,2,2,'#dce8df');
+    }
+    for(const y of [21,TILE-22]){
+      pixel(c,140,y,16,2,'#dce8df');pixel(c,154,y-3,2,8,'#dce8df');
+      pixel(c,156,y-2,2,6,'#dce8df');pixel(c,158,y,2,2,'#dce8df');
+    }
+  }
+}
+function bikeRack(c,x,y){
+ for(let i=0;i<3;i++){const xx=x+i*9;pixel(c,xx,y,2,8,'#88a2a3');pixel(c,xx+1,y-2,6,2,'#b9ceca');pixel(c,xx+6,y,2,8,'#88a2a3');}
+}
+function umbrella(c,x,y,tint){
+ pixel(c,x-1,y-1,2,10,'#7f807a');pixel(c,x-7,y+6,15,6,'#ddd6b0');
+ pixel(c,x-10,y-6,21,6,tint);pixel(c,x-7,y-9,15,4,tint);pixel(c,x-9,y-2,19,2,'#fff3d694');
+}
+function busShelter(c,x,y){
+ pixel(c,x-2,y-7,31,12,'#c7e3e0');pixel(c,x,y-11,27,5,'#61a6a6');
+ pixel(c,x,y-6,2,14,'#698f91');pixel(c,x+25,y-6,2,14,'#698f91');
+ pixel(c,x+5,y,18,3,'#7892a0');pixel(c,x+23,y-8,3,7,'#f5d77d');
+}
+function urbanProps(c,street,variant){
+  // Roadside furniture is confined to curb areas. No new collision obstacles.
+  if(street==='changwon-boulevard'||street==='changwon-garosu'){
+    for(const x of [74,116,159,202,245]){
+      pixel(c,x-10,29,21,7,'#b3d3a1');tree(c,x,34,variant%2);
+      pixel(c,x-10,284,21,7,'#b3d3a1');tree(c,x,287,variant%2);
+    }
+    busShelter(c,131,31);
+  }else if(street==='seoul-brick'||street==='seoul-commercial'){
+    // Dense commercial frontage, lamp posts, curb paint and delivery racks.
+    for(const y of [96,155,225]){lamp(c,34,y);lamp(c,285,y);}
+    bikeRack(c,85,284);pixel(c,190,282,12,5,'#c09b81');
+    pixel(c,192,280,9,3,'#e9c7a1');pixel(c,193,282,1,4,'#8d755a');
+  }else if(street==='changwon-market'){
+    for(const x of [72,121,190,245])umbrella(c,x,284,['#d96b66','#7ca9c9','#dfaf60','#a4c878'][(x+variant)%4]);
+    bikeRack(c,285,135);
+  }else if(street==='changwon-heritage'||street==='seoul-cafe'){
+    for(const x of [74,145,237]){tree(c,x,286,(x+variant)%3);bench(c,x+12,291);}
+    bikeRack(c,104,31);
+  }else{
+    busShelter(c,117,31);bikeRack(c,228,285);
+    for(const y of [110,210]){lamp(c,35,y);lamp(c,284,y);}
+  }
+}
+const tileCache=new Map();
+function getTile(ix,iy) {
+  const key=ix+','+iy;
+  if (tileCache.has(key)) return tileCache.get(key);
+  const tile=document.createElement('canvas');
+  tile.width=tile.height=TILE*RESOLUTION;
+  const c=tile.getContext('2d');
+  c.setTransform(RESOLUTION,0,0,RESOLUTION,0,0);
+  c.imageSmoothingEnabled=false;
+  const {kind,street,variant,buildings}=cityLayout(ix,iy);
+  const leftLane=ix%3===0,rightLane=(ix+1)%3===0;
+  const topLane=iy%3===0,bottomLane=(iy+1)%3===0;
+  pixel(c,0,0,TILE,TILE,'#879eac');
+  // Bright, muted asphalt; dedicated lane tone aligns with the same road on adjacent tiles.
+  if(leftLane) pixel(c,9,68,17,TILE-136,'#95b4bb');
+  if(rightLane) pixel(c,294,68,17,TILE-136,'#95b4bb');
+  if(topLane) pixel(c,68,9,TILE-136,17,'#95b4bb');
+  if(bottomLane) pixel(c,68,294,TILE-136,17,'#95b4bb');
+  for(let n=0;n<125;n++) {
+    const x=Math.floor(hash(ix*137+n,iy*71)*TILE), y=Math.floor(hash(ix*67,iy*97+n)*TILE);
+    pixel(c,x,y,1+n%2,1,n%3?'#91a8b4':'#789aa9');
+  }
+  roadLaneMarkings(c,ix,iy);
+  pixel(c,34,35,254,254,'#91a8a4');
+  pixel(c,35,34,250,251,'#f9e9cf');
+  const paving={'seoul-brick':'#e9c0aa','seoul-commercial':'#e1d7d5','seoul-avenue':'#d3e1e1','seoul-cafe':'#ebd5c1','changwon-boulevard':'#e5e4d0','changwon-commercial':'#d7e2d8','changwon-garosu':'#e4edcf','changwon-market':'#f0d6b0','changwon-heritage':'#e3d5bc'};
+  squarePaving(c,40,39,240,241,paving[street]||'#e6e4cd');
+  // Draw the crosswalks after sidewalks, so the curb ramps cannot be hidden.
+  intersectionCrossings(c);
+  if (kind==='alley') {
+    sideStreet(c,'x',156,31);
+    lawn(c,49,207,82,52); lawn(c,186,218,72,42);
+  } else if (kind==='cross') {
+    sideStreet(c,'y',162,33);
+    lawn(c,182,43,83,70); tree(c,227,75,1);
+  } else if (kind==='parking') {
+    parkingLot(c,106,186);
+    lawn(c,46,187,47,60); tree(c,65,220,0);
+  } else if (kind==='garden') {
+    lawn(c,168,57,103,76);lawn(c,52,174,98,86);
+    fountain(c,104,217);tree(c,67,187,2);tree(c,245,97,1);
+    bench(c,217,123);
+  } else if (kind==='theater') {
+    squarePaving(c,55,192,213,77,'#ead7d4');
+    for(let x=63;x<264;x+=25) pixel(c,x,229,9,2,'#f8f0e1');
+    fountain(c,105,229);parkingLot(c,168,203);
+  } else if (kind==='terrace') {
+    lawn(c,47,67,34,156); lawn(c,236,57,36,166);
+    squarePaving(c,89,205,142,63,'#efd0ba');
+    for(let x=103;x<222;x+=25) bench(c,x,236);
+    tree(c,61,130,2);tree(c,250,124,2);
+  } else if (kind==='corner') {
+    parkingLot(c,108,198);lawn(c,49,174,48,90);
+    tree(c,68,206,1); lamp(c,241,225);
+  } else if(kind==='brick-lane'||kind==='market-lane'){
+    sideStreet(c,'x',160,30);
+    if(kind==='brick-lane'){squarePaving(c,48,171,82,92,'#dcb093');bench(c,86,212);tree(c,57,251,0);}
+    else{squarePaving(c,176,180,101,78,'#e7c99f');for(const x of [194,232,260])umbrella(c,x,219,['#e48273','#85a8ca','#e9bc64'][x%3]);}
+  } else if(kind==='boulevard'||kind==='tree-avenue'){
+    sideStreet(c,'x',160,27);
+    for(const y of [83,129,183,237]){lawn(c,141,y,11,30);tree(c,146,y+15,1);lawn(c,169,y,11,30);tree(c,175,y+13,0);}
+    bench(c,65,228);bench(c,254,67);
+  } else if(kind==='office-corner'||kind==='shop-court'||kind==='old-town'){
+    sideStreet(c,'y',164,26);
+    if(kind==='office-corner')parkingLot(c,169,187);
+    else if(kind==='shop-court'){squarePaving(c,168,184,102,79,'#e5c1a8');fountain(c,222,221);bench(c,193,250);}
+    else{squarePaving(c,45,180,100,88,'#e7cfac');for(const x of [63,109])tree(c,x,224,2);bench(c,91,245);}
+  } else if(kind==='urban-park'){
+    lawn(c,170,42,103,103);lawn(c,48,177,103,89);
+    fountain(c,221,90);fountain(c,102,219);
+    for(const [x,y] of [[184,56],[258,124],[65,190],[136,253]])tree(c,x,y,1);
+    bench(c,191,130);bench(c,73,248);
+  } else {
+    lawn(c,50,174,39,79);lawn(c,237,182,33,70);
+    tree(c,68,194,1);tree(c,252,203,2);tree(c,60,245,2);tree(c,249,244,0);
+    fountain(c,175,242);bench(c,118,247);bench(c,207,246);
+    lamp(c,115,185);lamp(c,210,188);
+  }
+  urbanProps(c,street,variant);
+  const order=[...buildings].sort((a,b)=>a.y+a.h-b.y-b.h);
+  for (const building of order) {
+    drawStorefront(c,building.x,building.y,building.w,building.shop,building.h,building.facade,building.variant);
+  }
+  if(tileCache.size>=18) tileCache.delete(tileCache.keys().next().value);
+  tileCache.set(key,tile);
+  return tile;
+}
+function blocked(x,y,radius) {
+  const tileX=Math.floor(x/TILE),tileY=Math.floor(y/TILE);
+  const localX=x-tileX*TILE,localY=y-tileY*TILE;
+  if (localX<14 || localY<13 || localX>306 || localY>305) return false;
+  for (const b of cityLayout(tileX,tileY).buildings) {
+    const left=b.x+b.w*.06,right=b.x+b.w*.92,top=b.y+b.h*.16,bottom=b.y+b.h*.83;
+    const dx=localX-clamp(localX,left,right),dy=localY-clamp(localY,top,bottom);
+    if(dx*dx+dy*dy<radius*radius) return true;
+  }
+  return false;
+}
+function moveEntity(entity,dx,dy,radius) {
+  // Sweep in short steps so upgraded speed can't tunnel through walls.
+  const steps = Math.max(1,Math.ceil(Math.max(Math.abs(dx),Math.abs(dy))/7));
+  const sx = dx/steps, sy = dy/steps;
+  for (let step=0;step<steps;step++) {
+    if (!blocked(entity.x+sx,entity.y,radius)) entity.x += sx;
+    if (!blocked(entity.x,entity.y+sy,radius)) entity.y += sy;
+  }
+}
+function spriteStudent(c,x,y,who,phase=0,facing=1,scale=1,flash=0,stride=0){
+ c.save();c.translate(x,y);c.scale(scale,scale);
+ const P=(x,y,w,h,col)=>pixel(c,x,y,w,h,col), girl=who==='girl';
+ const step=Math.sin(phase)*1.45*stride;
+ const limb=(x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(x,y,w,h);};
+ ellipse(c,0,2,7,2.6,'#17283e80');
+ // shoes and legs, backpack, uniform jacket.
+ limb(-5,-5+step,4,6,'#303d57');limb(1,-5-step,4,6,'#303d57');limb(-5,0+step,4,2,'#151e32');limb(1,0-step,4,2,'#151e32');
+ P(-8,-15,16,11,girl?'#493653':'#283c5c');P(-7,-14,14,8,girl?'#936784':'#52739a');P(-8,-13,3,8,girl?'#c38da0':'#7a99b7');P(5,-13,3,8,girl?'#704e74':'#3c547a');P(-7,-7,3,3,'#edbd96');P(4,-7,3,3,'#edbd96');
+ P(-4,-13,8,7,'#e1e2d4');P(-1,-13,2,7,girl?'#a24565':'#315b7d');P(-4,-6,8,2,'#233249');
+ if(girl){P(-6,-6,12,4,'#59445e');P(-5,-4,3,3,'#ecc2a0');P(2,-4,3,3,'#ecc2a0');}
+ // hair, face, cheek and eyes
+ P(-6,-24,12,12,'#252736');P(-5,-25,10,3,'#303649');P(-4,-20,8,8,'#f4c5a0');P(-5,-18,2,4,'#dea388');P(4,-18,2,4,'#dfa287');
+ if(girl){P(-7,-20,3,10,'#2c293d');P(5,-20,3,10,'#2c293d');P(-5,-23,10,4,'#2c293d');P(-4,-20,3,2,'#2c293d');P(4,-21,2,3,'#2c293d');P(-8,-16,2,3,'#d496aa');}
+ else{P(-6,-23,12,4,'#30364a');P(-5,-20,5,2,'#30364a');P(2,-21,3,2,'#30364a');P(facing<0?-6:4,-19,2,3,'#30364a');}
+ P(-3,-17,1,2,'#343347');P(2,-17,1,2,'#343347');P(-1,-13,2,1,'#b37070');P(-5,-15,2,1,'#e5a087');P(3,-15,2,1,'#e5a087');
+ if(flash>0) {c.globalAlpha=flash;P(-8,-24,16,26,'#fff3d5');}
+ c.restore();
+}
+function drawPortrait(id,who){const q=$(id).getContext('2d');q.clearRect(0,0,72,72);q.imageSmoothingEnabled=false;pixel(q,8,4,56,56,'#8bc9b6');pixel(q,10,6,52,52,'#e5f7de');for(let i=12;i<62;i+=8){pixel(q,i,7,1,50,'#c2e9ce');pixel(q,11,i,50,1,'#c2e9ce');}spriteStudent(q,36,63,who,0,1,2.1);}
+drawPortrait('boyPortrait','boy');drawPortrait('girlPortrait','girl');
+let W=200,H=340,ratio=1,cssW=0,cssH=0;
+function resize() {
+  const box=canvas.getBoundingClientRect();
+  cssW=box.width;cssH=box.height;
+  ratio=clamp(Math.min(cssW/235,cssH/260),.75,4.4);
+  W=Math.max(1,Math.round(cssW/ratio));
+  H=Math.max(1,Math.round(cssH/ratio));
+  if(canvas.width!==W*RESOLUTION) canvas.width=W*RESOLUTION;
+  if(canvas.height!==H*RESOLUTION) canvas.height=H*RESOLUTION;
+  ctx.setTransform(RESOLUTION,0,0,RESOLUTION,0,0);
+  ctx.imageSmoothingEnabled=false;
+  updateViewportLabel();
+  clearInput();
+}
+function updateViewportLabel(){
+  const w=Math.round(cssW),h=Math.round(cssH);if(!w||!h)return;
+  const short=Math.min(w,h),long=Math.max(w,h),scale=long/short;
+  const standard=[[1,'1:1'],[1.25,'4:5'],[4/3,'3:4'],[1.5,'2:3'],[1.6,'10:16'],[16/9,'9:16'],[2,'9:18']];
+  const match=standard.find(([r])=>Math.abs(r-scale)<.012);
+  let parts=match?match[1].split(':'):[9,String(Number((9*scale).toFixed(1)))];
+  if(w>h)parts.reverse();
+  $('viewportInfo').textContent=w+'×'+h+' · '+parts.join(':');
+  $('viewportInfo').title='현재 게임 화면 비율(가로:세로, CSS 픽셀)';
+}
+window.addEventListener('resize',resize,{passive:true});
+if(typeof ResizeObserver==='function'){new ResizeObserver(()=>{const b=canvas.getBoundingClientRect();if(b.width!==cssW||b.height!==cssH)resize();}).observe(canvas);}
+if(window.visualViewport)window.visualViewport.addEventListener('resize',()=>{const b=canvas.getBoundingClientRect();if(b.width!==cssW||b.height!==cssH)resize();},{passive:true});
+let mode='menu',character=safeLoad('after-school-character','boy');if(!['boy','girl'].includes(character))character='boy';
+let record=safeLoad('after-school-record',{time:0,kills:0});if(!record||typeof record!=='object')record={time:0,kills:0};
+function updateRecords(){$('bestTime').textContent=fmt(Number(record.time)||0);$('bestKills').textContent=String(Number(record.kills)||0);}
+function selectCharacter(who){character=who;safeSave('after-school-character',who);document.querySelectorAll('.character').forEach(b=>{const on=b.dataset.character===who;b.classList.toggle('chosen',on);b.setAttribute('aria-pressed',String(on));});}
+document.querySelectorAll('.character').forEach(btn=>btn.addEventListener('click',()=>selectCharacter(btn.dataset.character)));
+selectCharacter(character);updateRecords();
+let player, enemies=[], bullets=[], gems=[], effects=[];
+// Apply one non-compounding multiplier to the original full XP threshold.
+function experienceNeeded(currentLevel){
+  const base=currentLevel===1?8:Math.floor(8+currentLevel*4+currentLevel*currentLevel*.18);
+  const multiplier=currentLevel>=20?4:currentLevel>=15?3:currentLevel>=10?2:1;
+  return base*multiplier;
+}
+function quizzesNeeded(targetLevel){return targetLevel%2===0?0:Math.min(5,1+Math.floor(targetLevel/5));}
+let time=0, kills=0, level=1, xp=0, xpNeed=experienceNeeded(1);
+const WAVE_SECONDS=25, BOSS_WAVE_INTERVAL=3, SPECIAL_WAVE_INTERVAL=5;
+// Only ordinary pursuit speed is reduced; preserve the former boss-dash calculation.
+const MONSTER_WALK_SPEED_MULTIPLIER=2/3;
+// Scale ordinary monster arrivals only, without changing scheduled bosses/specials.
+const MONSTER_SPAWN_RATE_MULTIPLIER=.85;
+const SPECIAL_WARNING=.3, SPECIAL_FALL=.10, SPECIAL_RADIUS=22;
+const BASE_COMBAT=Object.freeze({speed:BASE_MOVEMENT_SPEED,damage:6,fireRate:1/.54,range:80,boltSpeed:205});
+const MAX_ENEMIES=150, MAX_RANGE=200;
+// Keep the existing difficulty curve for identical absolute player builds,
+// even when the player's starting stats are changed.
+const DIFFICULTY_RANGE_REFERENCE=180, DIFFICULTY_DAMAGE_REFERENCE=9;
+let spawnClock=0,shotClock=0,nextBossWave=BOSS_WAVE_INTERVAL,wave=0;
+let nextSpecialWave=SPECIAL_WAVE_INTERVAL,specialDrop=null;
+let announceUntil=0,growthUntil=0,walk=0,stride=0,previousWalk=0,previousStride=0,lastHud=0,gameTick=0;
+const keys=new Set();let pointer=null,joy={x:0,y:0,dx:0,dy:0},input={x:0,y:0};
+function clearInput(){keys.clear();pointer=null;joy.dx=joy.dy=0;input.x=input.y=0;}
+function newPlayer() {
+  return {
+    x:160,y:213,previousX:160,previousY:213,hp:100,maxHp:100,speed:BASE_COMBAT.speed,damage:BASE_COMBAT.damage,fireRate:BASE_COMBAT.fireRate,multi:1,
+    range:BASE_COMBAT.range,pickup:42,armor:0,aura:0,regen:0,inv:0,face:1,weaponLv:1,
+    boltSpeed:BASE_COMBAT.boltSpeed,pierce:0,critical:0,volleys:0,onKillHeal:0,xpBonus:0,recoveryTime:.3
+  };
+}
+player = newPlayer();
+function reset() {
+  player = newPlayer();
+  enemies=[]; bullets=[]; gems=[]; effects=[]; pickups=[];
+  buffs={attack:0,speed:0,shield:0};
+  time=0; kills=0; level=1; xp=0; xpNeed=experienceNeeded(1);
+  spawnClock=.2; shotClock=0; itemClock=12; wave=0; nextBossWave=BOSS_WAVE_INTERVAL;
+  nextSpecialWave=SPECIAL_WAVE_INTERVAL;specialDrop=null;
+  walk=0;stride=0;previousWalk=0;previousStride=0;lastHud=0;gameTick=0;announceUntil=0;growthUntil=0;
+  $('growthNotice').hidden=true;
+  questionDeck=shuffle(ALL_QUESTIONS); runCorrect.clear(); quizCycle=0; activeQuestion=null; questionAnswered=false; quizRequired=0; quizCorrect=0; quizWrong=0; roundCompleted.clear();
+  $('announcement').classList.remove('visible');
+  clearInput();
+}
+function setMode(next) {
+  mode = next;
+  clearInput();
+  $('menu').hidden = next!=='menu' && next!=='info';
+  $('hud').hidden = !['playing','paused','quiz','upgrade','result'].includes(next);
+  $('hud').inert = next !== 'playing';
+  $('menu').inert = next === 'info';
+  for (const screen of ['pause','quiz','upgrade','result','info']) {
+    $(screen+'Panel').hidden = next !== (screen==='pause' ? 'paused' : screen);
+  }
+}
+function startGame(){reset();setMode('playing');$('moveHint').hidden=false;updateHUD();announce('하굣길 미션 시작!');}
+function showMenu(){reset();setMode('menu');updateRecords();}
+$('start').addEventListener('click',startGame);$('retry').addEventListener('click',startGame);
+$('pause').addEventListener('click',()=>{if(mode==='playing')setMode('paused');});$('resume').addEventListener('click',()=>setMode('playing'));$('quit').addEventListener('click',showMenu);$('home').addEventListener('click',showMenu);
+function showInfo(k,title,markup){$('infoKicker').textContent=k;$('infoTitle').textContent=title;$('infoBody').innerHTML=markup;setMode('info');}
+$('help').addEventListener('click',()=>showInfo('HOW TO PLAY','조작 방법','<ul><li><strong>이동:</strong> 화면 아무 곳에서나 손가락을 누르고 원하는 방향으로 드래그하세요. 떼면 멈춥니다.</li><li><strong>공격:</strong> 가장 가까운 몬스터에게 자동으로 분필을 던집니다.</li><li><strong>강화:</strong> 경험치를 모으면 레벨업에 도전합니다. 짝수 레벨로 올라갈 때는 퀴즈 없이 능력을 하나 선택하세요. 홀수 레벨로 올라갈 때는 전체 화학 문제를 무작위 순서로 풀고 요구된 문제를 모두 맞힌 후 능력을 선택합니다. 목표 레벨 3은 1문제, 5·7·9는 2문제, 11·13은 3문제, 15·17·19는 4문제, 21 이상의 홀수 레벨은 5문제입니다. 한 번의 도전에서 총 2회 틀리면 해당 필요 경험치를 소모하고 레벨업에 실패합니다. 강화는 이번 게임 내내 누적됩니다. 정답을 맞힌 퀴즈는 212문제를 모두 맞힐 때까지 다시 나오지 않습니다. 레벨 5부터 황금빛 분필, 15부터 검붉은 분필, 20부터 캐릭터의 발광, 25부터 날개가 나타납니다. 레벨 10·15·20부터 필요 경험치는 기존의 2·3·4배로 증가합니다.</li><li><strong>목표:</strong> 체력이 남아 있는 동안 계속 플레이합니다. 몬스터 한 마리당 1점입니다.</li><li><strong>아이템:</strong> 필드 공격·이동 강화는 60초 동안 적용됩니다. 체력이 50 이하이면 근처에 구급상자가 생성되며, 획득하면 체력을 회복합니다. 피격 직후 0.3초 동안 추가 피해를 받지 않습니다.</li><li><strong>난이도:</strong> 25초마다 웨이브가 진행되며, 웨이브와 영구 강화가 진행될수록 몬스터가 더 자주, 빠르게 등장합니다. 일시적인 필드 버프는 이 난이도 계산에 반영되지 않습니다.</li><li><strong>보스:</strong> 3웨이브마다 등장하며 0.3초간 돌진을 예고합니다. 붉은 돌진 경로에서 옆으로 피하세요.</li><li><strong>특수 몬스터:</strong> 5웨이브마다 붉은 원으로 0.3초 예고한 뒤 거대 시험지가 낙하합니다. 기존 특수 몬스터가 살아 있으면 다음 출현은 건너뜁니다.</li><li>PC에서는 방향키 또는 WASD로 이동합니다.</li></ul>'));
+window.showGameInstallHelp=()=>showInfo('INSTALL','홈 화면에 설치','<ol><li><strong>갤럭시 Chrome:</strong> 메뉴(⋮) → 앱 설치 또는 홈 화면에 추가.</li><li><strong>아이폰 Safari:</strong> 공유 메뉴 → 홈 화면에 추가 → 웹 앱으로 열기(표시될 경우).</li><li>홈 화면 아이콘으로 실행한 뒤 인터넷 연결을 끄고 다시 실행되는지 확인하세요.</li></ol><div class="note">최초 접속에는 HTTPS 웹 호스팅과 인터넷이 필요합니다. 캐시가 유지되면 이후 오프라인으로 플레이할 수 있습니다. 브라우저 저장 공간이 삭제되면 다시 접속해야 합니다.</div>');
+$('closeInfo').addEventListener('click',()=>setMode('menu'));
+function updateHUD() {
+  $('hpText').textContent=Math.ceil(player.hp)+' / '+player.maxHp;
+  $('hpBar').style.width=clamp(player.hp/player.maxHp*100,0,100)+'%';
+  $('timer').textContent=fmt(time);
+  $('kills').textContent=kills;
+  $('level').textContent='LV. '+level;
+  $('xpBar').style.width=clamp(xp/xpNeed*100,0,100)+'%';
+  $('wave').textContent=wave+1+' 웨이브';
+  $('weaponInfo').textContent='분필 ×'+player.multi+' · 공격 '+Number(player.damage.toFixed(2))+' · 초당 '+Number(player.fireRate.toFixed(2))+'회';
+  $('buffInfo').textContent=Object.entries({attack:'공격 +50%',speed:'이동 +35%',shield:'보호'})
+    .filter(([id])=>activeBuff(id)).map(([id,label])=>label+' '+Math.ceil(buffs[id]-time)+'초').join(' · ');
+}
+function announce(message) {
+  $('announcement').textContent=message;
+  $('announcement').classList.add('visible');
+  announceUntil=time+3;
+}
+function endGame() {
+  if (mode==='result') return;
+  record.time=Math.max(Number(record.time)||0,time);
+  record.kills=Math.max(Number(record.kills)||0,kills);
+  safeSave('after-school-record',record);
+  $('resultKicker').textContent='게임 종료';
+  $('resultTitle').textContent='하굣길 기록';
+  $('resultMessage').textContent='몬스터 한 마리를 처치할 때마다 1점이 쌓입니다.';
+  $('resultTime').textContent=fmt(time);
+  $('resultKills').textContent=kills;
+  $('resultLevel').textContent=level;
+  updateHUD();
+  updateRecords();
+  setMode('result');
+}
+const upgrades = [
+  {icon:'✦',title:'강력한 분필',key:'damage',label:'공격력',gain:9,precision:2,weapon:true},
+  {icon:'↻',title:'빠른 손놀림',key:'fireRate',label:'초당 공격 횟수',gain:.22,unit:'회',precision:2,weapon:true},
+  {icon:'⋰',title:'분필 더미',key:'multi',label:'한 번에 발사하는 분필',gain:1,unit:'개',weapon:true},
+  {icon:'»',title:'가벼운 운동화',key:'speed',label:'이동 속도',gain:9},
+  {icon:'⚡',title:'가속 투척',key:'boltSpeed',label:'분필 비행 속도',gain:36}
+];
+const LEVEL_GROWTH={damage:3.45,fireRate:.12,speed:3,range:3};
+
+function displayStat(upgrade,value) {
+  if (upgrade.percent) return Math.round(value*100)+'%';
+  return String(Number(value.toFixed(upgrade.precision||0)))+(upgrade.unit||'');
+}
+
+function upgradeLine(upgrade) {
+  const current=player[upgrade.key];
+  const future=current+upgrade.gain+(LEVEL_GROWTH[upgrade.key]||0);
+  return displayStat(upgrade,current)+' → '+displayStat(upgrade,future);
+}
+
+function applyUpgrade(upgrade) {
+  player[upgrade.key]+=upgrade.gain;
+  if(upgrade.key==='damage')player.damage=Number(player.damage.toFixed(2));
+  if (upgrade.weapon) player.weaponLv++;
+}
+
+function showGrowth(upgrade,line) {
+  const notice=$('growthNotice');
+  notice.textContent='레벨 '+level+' · '+upgrade.label+' '+line;
+  notice.hidden=false;
+  growthUntil=time+3.25;
+}
+
+function shuffle(values) {
+  const list = [...values];
+  for (let i=list.length-1;i>0;i--) {
+    const j = Math.floor(Math.random()*(i+1));
+    [list[i],list[j]] = [list[j],list[i]];
+  }
+  return list;
+}
+
+let questionDeck = [];
+let activeQuestion = null;
+let questionAnswered = false;
+let quizRequired = 0, quizCorrect = 0, quizWrong = 0;
+const QUIZ_WRONG_LIMIT=2;
+let roundCompleted = new Set();
+const runCorrect=new Set();
+const ALL_QUESTIONS=CHEMISTRY_TOPICS.flatMap((topic,topicIndex)=>topic.questions.map(q=>({...q,topicIndex,title:topic.title})));
+const QUESTION_COUNT=ALL_QUESTIONS.length;
+let quizCycle=0;
+
+function nextQuestion() {
+  // One freshly shuffled deck spans all subjects. Keep correct IDs excluded
+  // for the entire run until all questions have been correctly answered.
+  if(runCorrect.size===QUESTION_COUNT) {
+    runCorrect.clear(); questionDeck=[]; quizCycle++;
+  }
+  const eligible=q=>!runCorrect.has(q.id);
+  function findPosition(avoidLast) {
+    for(let i=questionDeck.length-1;i>=0;i--) {
+      const q=questionDeck[i];
+      if(eligible(q)&&(!avoidLast||q.id!==activeQuestion?.id))return i;
+    }
+    return -1;
+  }
+  let pos=findPosition(true);
+  if(pos<0) {
+    // Once the deck is exhausted, reshuffle only unresolved questions.
+    questionDeck=shuffle(ALL_QUESTIONS.filter(eligible));
+    pos=findPosition(true);
+  }
+  if(pos<0)pos=findPosition(false);
+  const q=questionDeck.splice(pos,1)[0];
+  const distractors=shuffle(q.distractors).slice(0,q.choiceCount-1);
+  const options=[q.answer,...distractors];
+  // Preserve random distractor selection, but present quantities in numeric order.
+  if(options.every(v=>/^\d+개(?: (?:얻음|잃음))?$/.test(v))) {
+    options.sort((a,b)=>parseInt(a,10)-parseInt(b,10)||Number(a.endsWith('잃음'))-Number(b.endsWith('잃음')));
+  } else if(options.length===2&&options.includes('양이온')&&options.includes('음이온')) {
+    options.splice(0,2,'양이온','음이온');
+  } else {
+    return {...q,options:shuffle(options)};
+  }
+  return {...q,options};
+}
+
+function updateQuizHeader() {
+  $('quizLevel').textContent = '레벨 '+(level+1)+' 도전 · '+Math.min(quizRequired,quizCorrect+1)+'/'+quizRequired+' 문제 · 오답 '+quizWrong+'/'+QUIZ_WRONG_LIMIT+' · '+activeQuestion.title;
+}
+
+function showQuestion() {
+  activeQuestion = nextQuestion();
+  questionAnswered = false;
+  setMode('quiz');
+  updateQuizHeader();
+  $('quizPrompt').textContent = activeQuestion.prompt;
+  $('quizFeedback').textContent = '';
+  $('quizNext').hidden = true;
+  $('quizNext').textContent = '새 문제 풀기';
+  $('quizChoices').replaceChildren();
+  const presented=activeQuestion;
+  for (const answer of activeQuestion.options) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'quiz-choice';
+    button.textContent = answer;
+    button.addEventListener('click',()=>{if(activeQuestion===presented)answerQuestion(answer);});
+    $('quizChoices').append(button);
+  }
+  $('quizPrompt').focus?.({preventScroll:true});
+}
+
+function answerQuestion(answer) {
+  if (mode !== 'quiz' || questionAnswered || !activeQuestion.options.includes(answer)) return;
+  questionAnswered = true;
+  if (answer === activeQuestion.answer) {
+    roundCompleted.add(activeQuestion.id);
+    runCorrect.add(activeQuestion.id);
+    quizCorrect++;
+    if(quizCorrect>=quizRequired)showUpgrades();
+    else {
+      // Continue drawing from the mixed, randomized question deck.
+      showQuestion();
+      $('quizFeedback').textContent='이전 문제 정답 · '+quizCorrect+'/'+quizRequired+' 완료';
+    }
+    return;
+  }
+  quizWrong++;
+  updateQuizHeader();
+  const feedback='정답은 '+activeQuestion.answer+'입니다. '+activeQuestion.explanation;
+  if(quizWrong>=QUIZ_WRONG_LIMIT) {
+    // A failed attempt consumes only its required XP. No level, healing,
+    // automatic growth or selected upgrade is granted; excess XP is retained.
+    xp=Math.max(0,xp-xpNeed);
+    $('growthNotice').hidden=true;
+    growthUntil=0;
+    updateHUD();
+    $('quizLevel').textContent='레벨 '+(level+1)+' 도전 실패 · 오답 '+quizWrong+'/'+QUIZ_WRONG_LIMIT;
+    $('quizFeedback').textContent=feedback+' 오답 2회로 레벨업 기회가 사라졌습니다. 필요 경험치 '+xpNeed+'를 소모했으며 능력은 강화되지 않습니다.';
+    $('quizNext').textContent='게임 계속하기';
+  } else {
+    $('quizFeedback').textContent=feedback+' 한 번 더 틀리면 레벨업 기회가 사라집니다. 아직 맞히지 않은 문제에 도전하세요.';
+    $('quizNext').textContent='새 문제 풀기';
+  }
+  for (const button of $('quizChoices').children) {
+    button.disabled = true;
+    if (button.textContent === activeQuestion.answer) button.classList.add('correct');
+    else if (button.textContent === answer) button.classList.add('incorrect');
+  }
+  $('quizNext').hidden = false;
+  $('quizNext').focus?.({preventScroll:true});
+}
+
+$('quizNext').addEventListener('click',()=>{
+  if(mode!=='quiz'||!questionAnswered)return;
+  if(quizWrong>=QUIZ_WRONG_LIMIT) {
+    quizCorrect=0;quizWrong=0;quizRequired=0;roundCompleted.clear();
+    activeQuestion=null;questionAnswered=false;
+    setMode('playing');
+    updateHUD();
+  } else {
+    showQuestion();
+  }
+});
+
+function applyLevelGrowth() {
+  for (const [stat,value] of Object.entries(LEVEL_GROWTH)) {
+    player[stat]=stat==='range'?Math.min(MAX_RANGE,player[stat]+value):player[stat]+value;
+    if(stat==='damage')player.damage=Number(player.damage.toFixed(2));
+  }
+  heal(Math.ceil(player.maxHp*.16));
+  for (let i=0;i<12;i++) {
+    const angle=i*TAU/12;
+    effects.push({x:player.x,y:player.y-9,vx:Math.cos(angle)*52,vy:Math.sin(angle)*52,
+      life:.48,color:i%2?'#ffbd66':'#e9ff88'});
+  }
+}
+
+// Previously, 3 of 5 uniformly sampled choices gave the chalk-count
+// upgrade a 60% screen-inclusion chance. Sample inclusion at exactly 40%,
+// then fill the remaining distinct cards uniformly from the other four.
+const CHALK_UPGRADE_CHANCE=.4;
+function selectUpgradeChoices() {
+  const chalk=upgrades.find(u=>u.key==='multi');
+  const others=upgrades.filter(u=>u!==chalk);
+  const includeChalk=Math.random()<CHALK_UPGRADE_CHANCE;
+  const choices=shuffle(others).slice(0,includeChalk?2:3);
+  if(includeChalk)choices.push(chalk);
+  return shuffle(choices);
+}
+
+function showUpgrades() {
+  setMode('upgrade');
+  $('upgradeAnswer').textContent = quizRequired===0?'퀴즈 없이 레벨업':'정답 · '+quizRequired+'문제 완료 · '+activeQuestion.answer;
+  const targetLevel=level+1;
+  $('upgradeTitle').textContent = '레벨 '+(level+1)+' 능력 강화';
+  $('upgradeChoices').replaceChildren();
+  for (const upgrade of selectUpgradeChoices()) {
+    const button = document.createElement('button');
+    button.className = 'upgrade-choice';
+    const icon=document.createElement('span');
+    icon.className='upgrade-icon';icon.textContent=upgrade.icon;
+    const text=document.createElement('span');
+    const title=document.createElement('strong');
+    title.textContent=upgrade.title+(upgrade.key==='multi'?' · 분필 +1':'');
+    const value=document.createElement('small');
+    value.className='upgrade-stat';
+    value.textContent=upgrade.label+' '+upgradeLine(upgrade);
+    text.append(title,value);
+    const arrow=document.createElement('span');arrow.className='arrow';arrow.textContent='›';
+    button.append(icon,text,arrow);
+    button.addEventListener('click',()=>{
+      if (mode !== 'upgrade'||level+1!==targetLevel) return;
+      const line=upgradeLine(upgrade);
+      applyLevelGrowth();
+      applyUpgrade(upgrade);
+      xp = Math.max(0,xp-xpNeed);
+      level++;
+      for(const bullet of bullets) bullet.tier=chalkTier(level);
+      xpNeed = experienceNeeded(level);
+      quizCorrect=0;quizWrong=0;quizRequired=0;roundCompleted.clear();
+      setMode('playing');
+      updateHUD();
+      showGrowth(upgrade,line);
+      levelUp();
+    });
+    $('upgradeChoices').append(button);
+  }
+  $('upgradeTitle').focus?.({preventScroll:true});
+}
+
+function levelUp() {
+  if (mode === 'playing' && xp >= xpNeed) {
+    quizCorrect=0;quizWrong=0;roundCompleted.clear();
+    quizRequired=quizzesNeeded(level+1);
+    if(quizRequired===0) {
+      activeQuestion=null;questionAnswered=false;
+      showUpgrades();
+    } else showQuestion();
+  }
+}
+
+const ITEMS = [
+  {id:'heal',label:'구급상자',color:'#f08685',shape:['01110','01110','11111','11111','01110','01110'],apply:()=>heal(Math.ceil(player.maxHp*.35))},
+  {id:'attack',label:'공격력 50% 강화',color:'#ffc96e',shape:['00110','01100','11110','00110','01100','01000'],apply:()=>activateBuff('attack',60)},
+  {id:'speed',label:'이동 속도 35% 강화',color:'#7fe8da',shape:['00100','01110','11011','00100','01110','11011'],apply:()=>activateBuff('speed',60)},
+  {id:'shield',label:'피해 면역',color:'#a9bbff',shape:['11111','11111','11011','11011','01110','00100'],apply:()=>activateBuff('shield',10)},
+  {id:'magnet',label:'경험치 자석',color:'#f2acd2',shape:['11011','11011','11011','11011','11111','01110'],apply:()=>gatherNearbyGems()}
+];
+let pickups = [];
+let itemClock = 12;
+let buffs = {attack:0,speed:0,shield:0};
+
+function heal(amount) {
+  player.hp = Math.min(player.maxHp,player.hp+amount);
+}
+function activeBuff(id) {
+  return buffs[id]>time;
+}
+function activateBuff(id,seconds) {
+  // Collecting the same item refreshes its expiry. Effects use active play time.
+  buffs[id] = time+seconds;
+}
+function grantGem(gem) {
+  if (gem.dead) return;
+  xp += gem.value*(1+player.xpBonus);
+  gem.dead = true;
+}
+function gatherNearbyGems() {
+  for (const gem of gems) if (dist(gem,player)<340) grantGem(gem);
+}
+function spawnItem() {
+  if (pickups.filter(item=>!item.emergency).length>=7) return;
+  for (let i=0;i<28;i++) {
+    const angle = rand(0,TAU);
+    const radius = rand(47,104);
+    const x = player.x+Math.cos(angle)*radius;
+    const y = player.y+Math.sin(angle)*radius;
+    if (blocked(x,y,11) || pickups.some(item=>Math.hypot(item.x-x,item.y-y)<22)) continue;
+    const kind = Math.floor(Math.random()*ITEMS.length);
+    pickups.push({x,y,kind,expires:time+52});
+    return;
+  }
+}
+function ensureEmergencyMedkit() {
+  if(player.hp>50||player.hp<=0) return;
+  const existing=pickups.find(item=>item.emergency&&item.expires>time&&dist(item,player)<=135);
+  if(existing) return;
+  // One guaranteed nearby kit, separate from the normal random-item quota.
+  // Relocate a far-away or expired emergency kit instead of accumulating them.
+  const origin=rand(0,TAU);
+  for(const radius of [40,50,60,34,70,80,24,94,110]) {
+    for(let i=0;i<24;i++) {
+      const angle=origin+i*TAU/24;
+      const x=player.x+Math.cos(angle)*radius,y=player.y+Math.sin(angle)*radius;
+      if(blocked(x,y,11)||pickups.some(item=>!item.emergency&&Math.hypot(item.x-x,item.y-y)<18)) continue;
+      pickups=pickups.filter(item=>!item.emergency);
+      pickups.push({x,y,kind:0,expires:time+52,emergency:true});
+      return;
+    }
+  }
+}
+function updateItems(dt) {
+  itemClock -= dt;
+  if (itemClock<=0) {
+    spawnItem();
+    itemClock = rand(12,20);
+  }
+  pickups = pickups.filter(item=>{
+    if (item.expires<=time || dist(item,player)>700) return false;
+    if (dist(item,player)>13) return true;
+    const definition = ITEMS[item.kind];
+    definition.apply();
+    const duration = {attack:60,speed:60,shield:10}[definition.id];
+    announce(definition.label+(duration ? ' · '+duration+'초' : ' 획득'));
+    updateHUD();
+    return false;
+  });
+  ensureEmergencyMedkit();
+}
+
+function drawItem(item,x,y) {
+  const {color,shape} = ITEMS[item.kind];
+  const bob = Math.round(Math.sin(gameTick*4+item.x)*2);
+  ellipse(ctx,x,y+3,8,3,'#172633ae');
+  y += bob;
+  pixel(ctx,x-7,y-13,15,13,'#192937');
+  pixel(ctx,x-6,y-12,13,11,'#fcefc0');
+  pixel(ctx,x-5,y-11,11,9,'#263345');
+  for (let row=0;row<shape.length;row++) {
+    for (let col=0;col<shape[row].length;col++) {
+      if (shape[row][col]==='1') pixel(ctx,x-2+col,y-9+row,1,1,color);
+    }
+  }
+}
+
+// Wave pressure increases even if the player never levels up. Build pressure
+// responds to permanent offensive power, but compresses it logarithmically:
+// upgrades still meaningfully improve the player's relative strength.
+// Short-lived field buffs deliberately do not factor into enemy scaling.
+function difficultyAt(elapsed,p=player) {
+  const stage=Math.max(0,Math.floor((elapsed+1e-8)/WAVE_SECONDS));
+  const direct=(p.damage/DIFFICULTY_DAMAGE_REFERENCE)*(p.fireRate/BASE_COMBAT.fireRate)*p.multi*
+    (1+p.critical/3)*(1+.40*p.pierce)*
+    Math.pow(p.range/DIFFICULTY_RANGE_REFERENCE,.22)*Math.pow(p.boltSpeed/BASE_COMBAT.boltSpeed,.18);
+  const power=Math.log2(Math.max(1,direct));
+  const mobility=Math.max(0,p.speed/BASE_COMBAT.speed-1);
+  const ramp=stage/(stage+5);
+  const hpBoost=stage>=9?1.5:1, spawnBoost=stage>=2?1.5:1;
+  return {
+    stage,power,mobility,
+    hpMultiplier:hpBoost*(1+.22*stage+.040*stage*stage)*Math.pow(2,power*(.17+.20*ramp)),
+    bossHpMultiplier:hpBoost*(1+.29*stage+.050*stage*stage)*Math.pow(2,power*(.22+.22*ramp)),
+    speedMultiplier:1+.040*stage+(.052+.032*ramp)*power+(.31+.28*ramp)*mobility,
+    damageMultiplier:(1+.090*stage+.009*stage*stage)*(1+.035*power),
+    spawnRate:spawnBoost*(.90+.164*stage+.0103*stage*stage)*(1+(.153+.05*ramp)*power+.06*mobility)*MONSTER_SPAWN_RATE_MULTIPLIER
+  };
+}
+function enemyStats(base,elapsed,boss,profile=difficultyAt(elapsed)) {
+  return {
+    hp:Math.round(base.hp*(boss?profile.bossHpMultiplier*0.5:profile.hpMultiplier)),
+    speed:base.speed*profile.speedMultiplier*MONSTER_WALK_SPEED_MULTIPLIER,
+    damage:base.damage*profile.damageMultiplier
+  };
+}
+function createEnemy(type,x,y,profile=difficultyAt(time)) {
+  const base=MONSTERS[type];
+  const {hp,speed,damage}=enemyStats(base,time,!!(base.boss||base.special),profile);
+  return {type,x,y,hp,maxHp:hp,speed,baseSpeed:base.speed,damage,r:base.r,xp:base.xp,
+    boss:!!base.boss,special:!!base.special,phase:rand(0,TAU),flash:0,turn:Math.random()<.5?1:-1,steer:0,style:base.style,
+    facing:1,dashState:'walk',dashTimer:1.4};
+}
+function hasSpecial() {return enemies.some(e=>e.special&&!e.dead);}
+function reservePrioritySlot(limit=MAX_ENEMIES){
+  if(enemies.length<limit)return true;
+  const index=enemies.findIndex(e=>e.dead||(!e.boss&&!e.special));
+  if(index<0)return false;
+  enemies.splice(index,1);
+  return enemies.length<limit;
+}
+function spawn(type,boss=false,near=false,profile=difficultyAt(time)) {
+  if(MONSTERS[type]?.special)return false; // only the scheduled fall creates special enemies
+  const limit=MAX_ENEMIES-(specialDrop?1:0);
+  if (enemies.length>=limit && !boss) return false;
+  // Preserve a slot for the special even in a pathological all-boss field.
+  if (boss&&!specialDrop&&!hasSpecial()&&enemies.filter(e=>e.boss&&!e.dead).length>=MAX_ENEMIES-1)return false;
+  for (let attempt=0;attempt<40;attempt++) {
+    const angle=rand(0,TAU);
+    const size=Math.max(W,H);
+    const distance=boss ? rand(105,155) : near ? rand(65,84) : rand(size*.49+15,size*.60+44);
+    const x=player.x+Math.cos(angle)*distance, y=player.y+Math.sin(angle)*distance;
+    if (blocked(x,y,boss?15:9)) continue;
+    if (!reservePrioritySlot(limit))return false;
+    enemies.push(createEnemy(type,x,y,profile));
+    return true;
+  }
+  return false;
+}
+const ordinaryTypes=MONSTERS.map((species,index)=>({species,index})).filter(({species})=>!species.boss&&!species.special);
+function randomType() {
+  const available=ordinaryTypes.filter(({species})=>species.start<=time);
+  return available[Math.floor(Math.random()*available.length)].index;
+}
+
+// Pick a free nearby landing position once. The warning never follows the player.
+function scheduleSpecialDrop(){
+  if(specialDrop||hasSpecial())return false;
+  const phase=rand(0,TAU), radius=MONSTERS[SPECIAL_TYPE].r*.72;
+  for (const distance of [26,32,38,46,58,72,88]) {
+    for(let i=0;i<24;i++){
+      const angle=phase+i*TAU/24;
+      const x=player.x+Math.cos(angle)*distance,y=player.y+Math.sin(angle)*distance;
+      if(blocked(x,y,radius))continue;
+      if(!reservePrioritySlot())return false;
+      specialDrop={x,y,warnUntil:time+SPECIAL_WARNING,landAt:time+SPECIAL_WARNING+SPECIAL_FALL};
+      announce('특수 몬스터 낙하!');
+      return true;
+    }
+  }
+  return false;
+}
+function updateSpecialDrop(profile){
+  if(!specialDrop||time+1e-8<specialDrop.landAt)return;
+  const {x,y}=specialDrop;
+  specialDrop=null;
+  if(hasSpecial()||!reservePrioritySlot())return;
+  enemies.push(createEnemy(SPECIAL_TYPE,x,y,profile));
+  // Impact is visual only; the landed monster uses ordinary contact damage.
+  effects.push({ring:true,x,y,r:SPECIAL_RADIUS,life:.32,max:.32,color:'#dc4257'});
+  for(let i=0;i<12;i++){
+    const a=i*TAU/12;
+    effects.push({x,y,vx:Math.cos(a)*60,vy:Math.sin(a)*60,life:.27,color:i%2?'#e5985e':'#bb485f'});
+  }
+}
+function drawSpecialDrop(ox,oy){
+  if(!specialDrop)return;
+  const x=specialDrop.x-ox,y=specialDrop.y-oy;
+  const falling=time>=specialDrop.warnUntil;
+  ctx.save();
+  ctx.fillStyle=falling?'#df3e4d55':'#ff38545e';
+  ctx.strokeStyle='#cb2448';ctx.lineWidth=2.2;
+  ctx.beginPath();ctx.arc(x,y,SPECIAL_RADIUS,0,TAU);ctx.fill();ctx.stroke();
+  if(!falling){
+    const progress=clamp(1-(specialDrop.warnUntil-time)/SPECIAL_WARNING,0,1);
+    ctx.strokeStyle='#ffede8';ctx.lineWidth=1.7;
+    ctx.beginPath();ctx.arc(x,y,SPECIAL_RADIUS-3,0,TAU*progress);ctx.stroke();
+    ctx.lineWidth=1.5;ctx.strokeStyle='#a71f42';
+    ctx.beginPath();ctx.moveTo(x-5,y);ctx.lineTo(x+5,y);ctx.moveTo(x,y-5);ctx.lineTo(x,y+5);ctx.stroke();
+  }else{
+    const progress=clamp((time-specialDrop.warnUntil)/SPECIAL_FALL,0,1);
+    const height=58*(1-progress*progress);
+    ctx.strokeStyle='#e9616d';ctx.lineWidth=2;
+    for(const dx of [-14,0,14]){
+      ctx.beginPath();ctx.moveTo(x+dx,y-height-27);ctx.lineTo(x+dx,y-height-8);ctx.stroke();
+    }
+  }
+  ctx.restore();
+}
+function drawFallingSpecial(ox,oy){
+  if(!specialDrop||time<specialDrop.warnUntil)return;
+  const progress=clamp((time-specialDrop.warnUntil)/SPECIAL_FALL,0,1);
+  const height=58*(1-progress*progress);
+  drawMonster(ctx,{type:SPECIAL_TYPE,special:true,airborne:true,phase:0,flash:0},specialDrop.x-ox,specialDrop.y-oy-height,gameTick);
+}
+
+function followEnemy(enemy,dt) {
+  const dx=player.x-enemy.x,dy=player.y-enemy.y;
+  const distance=Math.hypot(dx,dy)||1;
+  if (distance<=enemy.r+3) return distance;
+  let angle=Math.atan2(dy,dx),speed=enemy.speed;
+  if (enemy.style==='weave') angle+=Math.sin(gameTick*3+enemy.phase)*.44;
+  if (enemy.steer>0) {enemy.steer-=dt;angle+=enemy.turn*1.08;}
+  const fromX=enemy.x,fromY=enemy.y;
+  if(Math.abs(Math.cos(angle))>.08) enemy.facing=Math.sign(Math.cos(angle));
+  moveEntity(enemy,Math.cos(angle)*speed*dt,Math.sin(angle)*speed*dt,enemy.r*.72);
+  if (Math.hypot(enemy.x-fromX,enemy.y-fromY)<speed*dt*.35) {
+    // Keep the same detour until it has had a chance to clear the wall.
+    if (enemy.steer<=0) enemy.steer=rand(.45,.85);
+    const detour=angle+enemy.turn*1.25;
+    moveEntity(enemy,Math.cos(detour)*speed*dt,Math.sin(detour)*speed*dt,enemy.r*.72);
+  }
+  return Math.hypot(enemy.x-player.x,enemy.y-player.y);
+}
+
+function segmentDistance(point,x,y,dx,dy) {
+  const length=dx*dx+dy*dy;
+  const fraction=length?clamp(((point.x-x)*dx+(point.y-y)*dy)/length,0,1):0;
+  return Math.hypot(point.x-x-dx*fraction,point.y-y-dy*fraction);
+}
+
+function dashBoss(enemy,dt) {
+  const beforeX=enemy.x,beforeY=enemy.y;
+  const duration=Math.min(dt,enemy.dashTimer);
+  const distance=(enemy.dashSpeed||BOSS_CHARGE.speed)*duration;
+  const steps=Math.max(1,Math.ceil(distance/4));
+  const dx=enemy.dashX*distance/steps,dy=enemy.dashY*distance/steps;
+  let braked=false;
+  for(let step=0;step<steps;step++) {
+    const x=enemy.x+dx,y=enemy.y+dy;
+    if(blocked(x,y,enemy.r*.72)) {braked=true;break;}
+    enemy.x=x;enemy.y=y;
+  }
+  enemy.dashTimer-=duration;
+  if(braked||enemy.dashTimer<=1e-7) {
+    enemy.dashState='recovery';
+    enemy.dashTimer=BOSS_CHARGE.recovery;
+  }
+  return segmentDistance(player,beforeX,beforeY,enemy.x-beforeX,enemy.y-beforeY);
+}
+
+function moveBoss(enemy,dt) {
+  const distance=dist(enemy,player);
+  if (enemy.dashState==='windup') {
+    enemy.dashTimer-=dt;
+    if(enemy.dashTimer<=1e-7) {
+      enemy.dashState='dash';
+      enemy.dashTimer=BOSS_CHARGE.dash;
+    }
+    return distance;
+  }
+  if (enemy.dashState==='dash') return dashBoss(enemy,dt);
+  if (enemy.dashState==='recovery') {
+    enemy.dashTimer-=dt;
+    if(enemy.dashTimer<=1e-7) {
+      enemy.dashState='walk';
+      enemy.dashTimer=BOSS_CHARGE.cooldown;
+    }
+    return distance;
+  }
+  enemy.dashTimer=Math.max(0,(enemy.dashTimer??BOSS_CHARGE.cooldown)-dt);
+  if (enemy.dashTimer===0 && distance>enemy.r+8 && distance<BOSS_CHARGE.reach) {
+    enemy.dashState='windup';
+    // Use the unscaled pursuit reference for the original high-wave dash speed.
+    const dashReference=enemy.baseSpeed===undefined?enemy.speed/MONSTER_WALK_SPEED_MULTIPLIER:enemy.baseSpeed*difficultyAt(time).speedMultiplier;
+    enemy.dashSpeed=Math.max(BOSS_CHARGE.speed,dashReference*2.5);
+    enemy.dashX=(player.x-enemy.x)/distance;
+    enemy.dashY=(player.y-enemy.y)/distance;
+    enemy.dashTimer=BOSS_CHARGE.windup;
+    return distance;
+  }
+  return followEnemy(enemy,dt);
+}
+
+function drawBossLane(enemy,x,y) {
+  if(enemy.dashState!=='windup') return;
+  const length=(enemy.dashSpeed||BOSS_CHARGE.speed)*BOSS_CHARGE.dash;
+  const progress=1-enemy.dashTimer/BOSS_CHARGE.windup;
+  ctx.save();
+  ctx.lineCap='butt';
+  ctx.lineWidth=enemy.r*1.4;
+  ctx.strokeStyle='rgba(236,67,88,'+(.23+.13*progress)+')';
+  ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+enemy.dashX*length,y+enemy.dashY*length);ctx.stroke();
+  ctx.strokeStyle='#ad345e';
+  ctx.lineWidth=1.4;
+  ctx.setLineDash([5,4]);
+  ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+enemy.dashX*length,y+enemy.dashY*length);ctx.stroke();
+  ctx.restore();
+}
+
+function hurtEnemy(enemy,amount) {
+  if (enemy.dead) return;
+  enemy.hp -= amount;
+  enemy.flash=.12;
+  if (enemy.hp>0) return;
+  enemy.dead=true;
+  kills++;
+  $('kills').textContent=kills;
+  heal(player.onKillHeal);
+  gems.push({x:enemy.x,y:enemy.y,value:enemy.xp,age:0});
+  for (let i=0;i<((enemy.boss||enemy.special)?16:5)&&effects.length<220;i++) {
+    const angle=rand(0,TAU);
+    effects.push({x:enemy.x,y:enemy.y-7,vx:Math.cos(angle)*rand(15,55),
+      vy:Math.sin(angle)*rand(15,55),life:rand(.2,.45),color:MONSTERS[enemy.type].color});
+  }
+}
+
+function shoot(volleys=1) {
+  const targets=enemies.filter(enemy=>!enemy.dead&&dist(enemy,player)<player.range)
+    .sort((a,b)=>dist(a,player)-dist(b,player));
+  if (!targets.length) return false;
+  const attackMultiplier=activeBuff('attack') ? 1.5 : 1;
+  const speed=player.boltSpeed;
+  for (let volley=0;volley<volleys;volley++) {
+    player.volleys++;
+    const critical=player.critical>0 && player.volleys%3===0;
+    const damage=player.damage*attackMultiplier*(critical ? 1+player.critical : 1);
+    for (let i=0;i<player.multi;i++) {
+      const targetIndex=i%targets.length;
+      const target=targets[targetIndex];
+      const lane=Math.floor(i/targets.length);
+      const count=1+Math.floor((player.multi-1-targetIndex)/targets.length);
+      const side=lane%2 ? 1 : -1;
+      const spread=lane===0 ? 0 : side*Math.ceil(lane/2)/Math.max(1,Math.ceil((count-1)/2));
+      const aim=Math.atan2(target.y+1-player.y,target.x-player.x);
+      const direction=aim+spread*Math.min(.82,.10+.034*count);
+      const offset=spread*Math.min(12,1.2*count);
+      bullets.push({
+        x:player.x-Math.sin(aim)*offset,y:player.y-8+Math.cos(aim)*offset,
+        vx:Math.cos(direction)*speed,vy:Math.sin(direction)*speed,
+        speed,distance:player.range,damage,critical,tier:chalkTier(level),hitsLeft:player.pierce+1,hit:null
+      });
+    }
+  }
+  return true;
+}
+
+const HIT_CELL=64;
+function createHitGrid() {
+  const grid=new Map();
+  for (const enemy of enemies) {
+    if (enemy.dead) continue;
+    const radius=enemy.r+3;
+    const x0=Math.floor((enemy.x-radius)/HIT_CELL),x1=Math.floor((enemy.x+radius)/HIT_CELL);
+    const y0=Math.floor((enemy.y-7-radius)/HIT_CELL),y1=Math.floor((enemy.y-7+radius)/HIT_CELL);
+    for (let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++) {
+      const key=x+','+y;
+      if (!grid.has(key)) grid.set(key,[]);
+      grid.get(key).push(enemy);
+    }
+  }
+  return grid;
+}
+
+function updateBullets(dt) {
+  if (!bullets.length) return;
+  const hitGrid=bullets.length*enemies.length>400 ? createHitGrid() : null;
+  const active=[];
+  for (const bullet of bullets) {
+    const step=Math.min(dt,bullet.distance/bullet.speed);
+    const dx=bullet.vx*step,dy=bullet.vy*step,stepSquared=dx*dx+dy*dy;
+    if (stepSquared<=0) continue;
+    let candidates=enemies;
+    if (hitGrid) {
+      const x0=Math.floor((bullet.x+Math.min(0,dx))/HIT_CELL),x1=Math.floor((bullet.x+Math.max(0,dx))/HIT_CELL);
+      const y0=Math.floor((bullet.y+Math.min(0,dy))/HIT_CELL),y1=Math.floor((bullet.y+Math.max(0,dy))/HIT_CELL);
+      if ((x1-x0+1)*(y1-y0+1)<=30) {
+        if (x0===x1&&y0===y1) candidates=hitGrid.get(x0+','+y0)||[];
+        else {
+          candidates=new Set();
+          for(let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++) {
+            const cell=hitGrid.get(x+','+y);
+            if(cell) for(const enemy of cell) candidates.add(enemy);
+          }
+        }
+      }
+    }
+    let contacts=null;
+    for (const enemy of candidates) {
+      if (enemy.dead||bullet.hit?.has(enemy)) continue;
+      const x=enemy.x-bullet.x,y=enemy.y-7-bullet.y,radius=enemy.r+3;
+      if(x<Math.min(0,dx)-radius||x>Math.max(0,dx)+radius||
+         y<Math.min(0,dy)-radius||y>Math.max(0,dy)+radius) continue;
+      const projection=clamp((x*dx+y*dy)/stepSquared,0,1);
+      if((x-dx*projection)**2+(y-dy*projection)**2<radius*radius) {
+        (contacts??=[]).push({enemy,projection});
+      }
+    }
+    if(contacts) {
+      contacts.sort((a,b)=>a.projection-b.projection);
+      for(const {enemy} of contacts) {
+        if(enemy.dead) continue;
+        hurtEnemy(enemy,bullet.damage);
+        if(--bullet.hitsLeft===0) break;
+        (bullet.hit??=new Set()).add(enemy);
+      }
+    }
+    if(bullet.hitsLeft===0) continue;
+    bullet.x+=dx;
+    bullet.y+=dy;
+    bullet.distance-=bullet.speed*step;
+    if(bullet.distance>0) active.push(bullet);
+  }
+  bullets=active;
+}
+
+function inputDirection(){let x=(keys.has('ArrowRight')||keys.has('d')?1:0)-(keys.has('ArrowLeft')||keys.has('a')?1:0),y=(keys.has('ArrowDown')||keys.has('s')?1:0)-(keys.has('ArrowUp')||keys.has('w')?1:0);if(pointer!==null){x=joy.dx;y=joy.dy;}let m=Math.hypot(x,y);if(m>1){x/=m;y/=m;}input.x=x;input.y=y;return Math.hypot(x,y);}
+canvas.addEventListener('pointerdown',e=>{if(mode!=='playing'||pointer!==null||(e.pointerType==='mouse'&&e.button!==0))return;e.preventDefault();pointer=e.pointerId;joy.x=e.clientX;joy.y=e.clientY;joy.dx=joy.dy=0;try{canvas.setPointerCapture(e.pointerId);}catch(err){}});
+canvas.addEventListener('pointermove',e=>{if(e.pointerId!==pointer||mode!=='playing')return;e.preventDefault();const dx=e.clientX-joy.x,dy=e.clientY-joy.y,d=Math.hypot(dx,dy),deadzone=4,max=34;const strength=clamp((d-deadzone)/(max-deadzone),0,1);joy.dx=d?dx/d*strength:0;joy.dy=d?dy/d*strength:0;if(strength>.08)$('moveHint').hidden=true;},{passive:false});
+function stopPointer(e){if(e.pointerId===pointer){pointer=null;joy.dx=joy.dy=0;}}
+for(const event of ['pointerup','pointercancel','lostpointercapture'])canvas.addEventListener(event,stopPointer);
+window.addEventListener('keydown',e=>{const key=e.key.length===1?e.key.toLowerCase():e.key;if(mode==='playing'&&['ArrowUp','ArrowDown','ArrowLeft','ArrowRight','w','a','s','d',' '].includes(key)){e.preventDefault();if(key===' ')setMode('paused');else{keys.add(key);$('moveHint').hidden=true;}}else if(key==='Escape'){if(mode==='playing')setMode('paused');else if(mode==='paused')setMode('playing');else if(mode==='info')setMode('menu');}});
+window.addEventListener('keyup',e=>keys.delete(e.key.length===1?e.key.toLowerCase():e.key));
+window.addEventListener('blur',()=>{if(mode==='playing')setMode('paused');else clearInput();});document.addEventListener('visibilitychange',()=>{if(document.hidden&&mode==='playing')setMode('paused');});
+function update(dt){
+ time+=dt;gameTick+=dt;player.inv=player.inv-dt>1e-9?player.inv-dt:0;player.hp=Math.min(player.maxHp,player.hp+player.regen*dt);
+ player.previousX=player.x;player.previousY=player.y;
+ previousWalk=walk;previousStride=stride;
+ const magnitude=inputDirection();
+ const speed=player.speed*(activeBuff('speed')?1.35:1);
+ if(magnitude>.02) {
+   if(Math.abs(input.x)>.06) player.face=input.x>0?1:-1;
+   moveEntity(player,input.x*speed*dt,input.y*speed*dt,6);
+ }
+ const traveled=Math.hypot(player.x-player.previousX,player.y-player.previousY);
+ walk+=traveled*.21;
+ const gait=traveled>0 ? Math.min(1,traveled/(dt*55)) : 0;
+ stride+=(gait-stride)*(1-Math.exp(-dt*15));
+ const nextWave=Math.floor((time+1e-8)/WAVE_SECONDS);
+ if (nextWave!==wave) {wave=nextWave;announce((wave+1)+' 웨이브 · 몬스터 강화!');}
+ const difficulty=difficultyAt(time);
+ if (wave+1>=nextSpecialWave) {
+   // Consume this scheduled wave regardless of whether a special is alive.
+   // Never queue up skipped waves for later.
+   nextSpecialWave=(Math.floor((wave+1)/SPECIAL_WAVE_INTERVAL)+1)*SPECIAL_WAVE_INTERVAL;
+   scheduleSpecialDrop();
+ }
+ updateSpecialDrop(difficulty);
+ if (wave+1>=nextBossWave) {
+   const bossType=BOSS_ROTATION[(nextBossWave/BOSS_WAVE_INTERVAL-1)%BOSS_ROTATION.length];
+   if(spawn(bossType,true,false,difficulty)) {
+     announce(nextBossWave+' 웨이브 · '+MONSTERS[bossType].name+' 등장!');
+     nextBossWave+=BOSS_WAVE_INTERVAL;
+   }
+ }
+ if(time>=growthUntil) $('growthNotice').hidden=true;
+ if (time>announceUntil) $('announcement').classList.remove('visible');
+ updateItems(dt);
+ spawnClock-=dt;
+ if (spawnClock<=0) {
+   // Preserve elapsed spawn credit even when the interval becomes shorter
+   // than one simulation step, without accumulating a backlog at capacity.
+   const due=1+Math.floor(-spawnClock*difficulty.spawnRate);
+   const available=Math.max(0,MAX_ENEMIES-enemies.length-(specialDrop?1:0));
+   for (let i=0;i<Math.min(available,due);i++) spawn(randomType(),false,time<8,difficulty);
+   spawnClock+=due/difficulty.spawnRate;
+ }
+ shotClock-=dt;
+ if (shotClock<=0) {
+   const volleys=1+Math.floor(-shotClock*player.fireRate);
+   if (shoot(volleys)) shotClock+=volleys/player.fireRate;
+   else shotClock=.12;
+ }
+ // Movement style and wall detours share the same collision geometry as the player.
+ for (const e of enemies) {
+   if (e.dead) continue;
+   e.flash=Math.max(0,e.flash-dt);
+   // Update ordinary walking speed even for monsters already on the field.
+   // HP and damage are fixed at spawn, and a committed boss dash keeps its vector and speed.
+   if (e.baseSpeed!==undefined) e.speed=e.baseSpeed*difficulty.speedMultiplier*MONSTER_WALK_SPEED_MULTIPLIER;
+   const d=e.boss?moveBoss(e,dt):followEnemy(e,dt);
+   if (d<e.r+6 && player.inv<=0 && !activeBuff('shield')) {
+     const damage=e.damage;
+     player.hp=Math.max(0,player.hp-damage);
+     player.inv=player.recoveryTime;
+     effects.push({x:player.x,y:player.y-14,vx:0,vy:-27,life:.48,text:'-'+Math.round(damage),color:'#ff9690'});
+     if (player.hp<=0) {endGame();return;}
+     ensureEmergencyMedkit();
+   }
+ }
+ // Separate crowds slightly so each sprite stays legible.
+ for(let i=0;i<enemies.length;i++){const a=enemies[i];if(a.dead||a.boss||a.special)continue;for(let j=i+1;j<enemies.length;j++){const b=enemies[j];if(b.dead||b.boss||b.special)continue;const dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy,min=(a.r+b.r)*.73;if(d2>0.01&&d2<min*min){const d=Math.sqrt(d2),f=(min-d)*.12/d;moveEntity(a,-dx*f,-dy*f,a.r*.72);moveEntity(b,dx*f,dy*f,b.r*.72);}}}
+ updateBullets(dt);
+ enemies=enemies.filter(enemy=>!enemy.dead&&(enemy.special||dist(enemy,player)<1200));
+ for(const g of gems){g.age+=dt;const dx=player.x-g.x,dy=player.y-6-g.y,d=Math.hypot(dx,dy);if(d<player.pickup){const s=Math.min(d,Math.max(50,140-d*1.1)*dt);if(d>0){g.x+=dx/d*s;g.y+=dy/d*s;}}if(d<9)grantGem(g);}
+ gems=gems.filter(g=>!g.dead&&(g.age<110||dist(g,player)<player.pickup+10));if(gems.length>350)gems.splice(0,gems.length-350);
+ for(const fx of effects){fx.life-=dt;if(!fx.ring){fx.x+=fx.vx*dt;fx.y+=fx.vy*dt;}}effects=effects.filter(f=>f.life>0);
+ if(xp>=xpNeed)levelUp();if(time-lastHud>.10){lastHud=time;updateHUD();}
+}
+function drawDiamond(x,y,value){const blue=value>=5?'#79dbe5':'#a5e4a0';pixel(ctx,x-1,y-3,3,1,'#e9ffe0');pixel(ctx,x-3,y-2,7,3,blue);pixel(ctx,x-2,y+1,5,2,'#4baaa2');pixel(ctx,x,y+3,1,1,'#314d63');}
+let menuTime=0;
+function chalkTier(characterLevel){return characterLevel>=15?2:characterLevel>=5?1:0;}
+function characterEvolution(characterLevel){return {glow:characterLevel>=20,wings:characterLevel>=25};}
+function drawPlayerEvolution(c,x,y,characterLevel,t) {
+  const {glow,wings}=characterEvolution(characterLevel);
+  if(!glow) return;
+  c.save();
+  // Outer and inner halos stay behind the normal, unmodified player sprite.
+  const pulse=(Math.sin(t*3)+1)/2;
+  ellipse(c,x,y-12,16+pulse*2,19+pulse*2,'#fff3a12b');
+  ellipse(c,x,y-12,11,15,'#fff8bc55');
+  if(wings) {
+    // Mirrored pixel-feather wings, gently animated without changing the hitbox.
+    const lift=Math.round(Math.sin(t*5)*1.5);
+    for(const side of [-1,1]) {
+      c.save();c.translate(x,y-11);c.scale(side,1);
+      const P=(a,b,w,h,color)=>pixel(c,a,b+lift,w,h,color);
+      P(5,-8,5,17,'#967b52');P(10,-13,5,22,'#967b52');
+      P(15,-17,5,21,'#967b52');P(20,-20,4,17,'#967b52');
+      P(6,-7,4,14,'#fff4d4');P(10,-12,4,17,'#fff4d4');
+      P(14,-15,5,15,'#fffbe9');P(19,-18,4,13,'#fffbe9');
+      P(13,-3,6,3,'#eac98f');P(10,2,5,3,'#eac98f');
+      P(7,6,4,2,'#d7b87e');P(21,-13,2,5,'#ffffff');
+      c.restore();
+    }
+  }
+  for(let i=0;i<5;i++) {
+    const a=t*.8+i*TAU/5, radius=wings?27:14;
+    const sx=x+Math.cos(a)*radius,sy=y-12+Math.sin(a)*17;
+    pixel(c,sx-2,sy,5,1,'#fff7b0');pixel(c,sx,sy-2,1,5,'#fffdeb');
+  }
+  c.restore();
+}
+function drawChalk(c,bullet,x,y) {
+  const tier=bullet.tier||0,critical=bullet.critical;
+  const length=tier===2?9:tier===1?7:critical?6:4;
+  const ux=bullet.vx/bullet.speed,uy=bullet.vy/bullet.speed;
+  function line(back,front,width,color){
+    c.strokeStyle=color;c.lineWidth=width;c.beginPath();
+    c.moveTo(x-ux*back,y-uy*back);c.lineTo(x+ux*front,y+uy*front);c.stroke();
+  }
+  if(tier===2) {
+    line(length+5,0,5.4,'#fb615a55');line(length,0,4.5,'#dc343a');
+    line(length-1,.1,2.5,'#64152b');line(1.8,.5,1.1,'#ff946e');
+  } else if(tier===1) {
+    line(length+4,0,4.8,'#ffdf7355');line(length,0,3.8,'#b67529');
+    line(length-1,0,2.1,'#fff3a0');line(2,.3,1.1,'#fffef4');
+  } else {
+    line(length,0,critical?2.8:2.4,critical?'#995081':'#625c9d');
+    line(length-1,0,1.25,critical?'#ffe2a0':'#fff2bd');
+  }
+}
+function cameraAt(blend) {
+  if(mode==='menu'||mode==='info') {
+    return {x:160+Math.sin(menuTime*.28)*39,y:182+Math.sin(menuTime*.36)*8};
+  }
+  return {x:player.previousX+(player.x-player.previousX)*blend,
+    y:player.previousY+(player.y-player.previousY)*blend};
+}
+function render(t,blend=1) {
+ const menuMode=mode==='menu'||mode==='info';
+ const camera=cameraAt(blend);
+ const ox=camera.x-W/2,oy=camera.y-H/2;
+ ctx.fillStyle='#879eac';ctx.fillRect(0,0,W,H);
+ for(let iy=Math.floor(oy/TILE);iy<=Math.floor((oy+H)/TILE);iy++) {
+   for(let ix=Math.floor(ox/TILE);ix<=Math.floor((ox+W)/TILE);ix++) {
+     ctx.drawImage(getTile(ix,iy),ix*TILE-ox,iy*TILE-oy,TILE,TILE);
+   }
+ }
+ if(menuMode) {
+   spriteStudent(ctx,160-ox,210-oy,'boy',menuTime*3,1,1,0,.28);
+   spriteStudent(ctx,186-ox,216-oy,'girl',menuTime*3,-1,1,0,.28);
+   for(let i=0;i<5;i++) {
+     const e={type:i,x:88+i*35,y:234+Math.sin(i*2+menuTime)*7,phase:i,flash:0,boss:false};
+     drawMonster(ctx,e,e.x-ox,e.y-oy,menuTime);
+   }
+   return;
+ }
+ for (const item of pickups) if (item.x>=ox-10&&item.x<=ox+W+10&&item.y>=oy-10&&item.y<=oy+H+18) {
+   drawItem(item,Math.round(item.x-ox),Math.round(item.y-oy));
+ }
+ for(const g of gems)if(g.x>ox-9&&g.x<ox+W+9&&g.y>oy-9&&g.y<oy+H+9)drawDiamond(Math.round(g.x-ox),Math.round(g.y-oy),g.value);
+ drawSpecialDrop(ox,oy);
+ const px=W/2,py=H/2;
+ const inView=enemies.filter(e=>e.x>ox-34&&e.x<ox+W+34&&e.y>oy-38&&e.y<oy+H+45);
+ for(const enemy of enemies) if(enemy.boss) drawBossLane(enemy,enemy.x-ox,enemy.y-oy);
+ const entities=inView.concat([player]).sort((a,b)=>(a===player?camera.y:a.y)-(b===player?camera.y:b.y));
+ for(const entity of entities) {
+   if(entity===player) {
+     const phase=previousWalk+(walk-previousWalk)*blend;
+     const strength=previousStride+(stride-previousStride)*blend;
+     drawPlayerEvolution(ctx,px,py,level,gameTick);
+     spriteStudent(ctx,px,py,character,phase,player.face,1,Math.min(.33,player.inv*.6),strength);
+     pixel(ctx,px-4,py-30,8,2,'#83bc68');
+     pixel(ctx,px-2,py-28,4,1,'#83bc68');
+   } else drawMonster(ctx,entity,entity.x-ox,entity.y-oy,gameTick);
+ }
+ drawFallingSpecial(ox,oy);
+ for(const bullet of bullets) {
+   const x=bullet.x-ox,y=bullet.y-oy;
+   if(x<-7||x>W+7||y<-7||y>H+7) continue;
+   drawChalk(ctx,bullet,x,y);
+ }
+ for(const enemy of inView) drawMonsterSpeech(ctx,enemy,enemy.x-ox,enemy.y-oy,gameTick);
+ for(const fx of effects){if(fx.ring){ctx.save();ctx.globalAlpha=fx.life/fx.max;ctx.strokeStyle=fx.color;ctx.lineWidth=2;ctx.beginPath();ctx.arc(fx.x-ox,fx.y-oy,fx.r*(1.06-fx.life/fx.max*.08),0,TAU);ctx.stroke();ctx.restore();}else if(fx.text){ctx.font='bold 9px system-ui,sans-serif';ctx.textAlign='center';ctx.fillStyle=fx.color;ctx.fillText(fx.text,fx.x-ox,fx.y-oy);}else pixel(ctx,fx.x-ox,fx.y-oy,2,2,fx.color);}
+ // Indicators for out-of-view bosses.
+ for(const e of enemies)if((e.boss||e.special)&&(e.x<ox||e.x>ox+W||e.y<oy||e.y>oy+H)){const a=Math.atan2(e.y-player.y,e.x-player.x),s=Math.min((W/2-12)/Math.max(Math.abs(Math.cos(a)),.001),(H/2-34)/Math.max(Math.abs(Math.sin(a)),.001));const x=W/2+Math.cos(a)*s,y=H/2+Math.sin(a)*s;ctx.fillStyle=e.special?'#d95060':'#f6ba70';ctx.beginPath();ctx.moveTo(x+Math.cos(a)*5,y+Math.sin(a)*5);ctx.lineTo(x+Math.cos(a+2.5)*5,y+Math.sin(a+2.5)*5);ctx.lineTo(x+Math.cos(a-2.5)*5,y+Math.sin(a-2.5)*5);ctx.closePath();ctx.fill();}
+ if(pointer!==null&&mode==='playing'){const rect=canvas.getBoundingClientRect(),x=(joy.x-rect.left)*W/(cssW||1),y=(joy.y-rect.top)*H/(cssH||1);ellipse(ctx,x,y,21,21,'#15233b55');ctx.lineWidth=1;ctx.strokeStyle='#eff4d1a2';ctx.beginPath();ctx.arc(x,y,21,0,TAU);ctx.stroke();ellipse(ctx,x+joy.dx*14,y+joy.dy*14,8,8,'#d8efb993');}
+}
+resize();
+if (document.fonts?.load) {
+  document.fonts.load('700 12px "City Signs"','수학학원 성찰문').then(()=>{
+    STORE_SPRITES.clear();
+    tileCache.clear();
+  }).catch(()=>{});
+}
+const FIXED_STEP=1/90;
+let last=performance.now(),accumulator=0;
+function loop(now) {
+  const dt=clamp((now-last)/1000,0,.08);
+  last=now;
+  if (mode==='playing') {
+    accumulator+=dt;
+    while(accumulator+1e-9>=FIXED_STEP&&mode==='playing') {
+      update(FIXED_STEP);
+      accumulator-=FIXED_STEP;
+    }
+  } else {
+    accumulator=0;
+    if(mode==='menu'||mode==='info') menuTime+=dt;
+  }
+  render(now/1000,mode==='playing'?clamp(accumulator/FIXED_STEP,0,1):1);
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+})();

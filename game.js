@@ -326,10 +326,11 @@ document.querySelectorAll('.character').forEach(btn=>btn.addEventListener('click
 selectCharacter(character);updateRecords();
 let player, enemies=[], bullets=[], gems=[], effects=[];
 // Apply one non-compounding multiplier to the original full XP threshold.
+let cowardMode=false;
 function experienceNeeded(currentLevel){
   const base=currentLevel===1?8:Math.floor(8+currentLevel*4+currentLevel*currentLevel*.18);
   const multiplier=currentLevel>=20?4:currentLevel>=15?3:currentLevel>=10?2:1;
-  return base*multiplier;
+  return base*multiplier*(cowardMode ? 0.8 : 1);
 }
 function quizzesNeeded(targetLevel){return targetLevel%2===0?0:Math.min(5,1+Math.floor(targetLevel/5));}
 let time=0, kills=0, level=1, xp=0, xpNeed=experienceNeeded(1);
@@ -353,7 +354,7 @@ function newPlayer() {
   return {
     x:160,y:213,previousX:160,previousY:213,hp:100,maxHp:100,speed:BASE_COMBAT.speed,damage:BASE_COMBAT.damage,fireRate:BASE_COMBAT.fireRate,multi:1,
     range:BASE_COMBAT.range,pickup:42,armor:0,aura:0,regen:0,inv:0,face:1,weaponLv:1,
-    boltSpeed:BASE_COMBAT.boltSpeed,pierce:0,critical:0,volleys:0,onKillHeal:0,xpBonus:0,recoveryTime:.3
+    boltSpeed:BASE_COMBAT.boltSpeed,pierce:0,critical:0,volleys:0,onKillHeal:0,xpBonus:0,recoveryTime:1
   };
 }
 player = newPlayer();
@@ -381,9 +382,9 @@ function setMode(next) {
     $(screen+'Panel').hidden = next !== (screen==='pause' ? 'paused' : screen);
   }
 }
-function startGame(){reset();setMode('playing');$('moveHint').hidden=false;updateHUD();announce('하굣길 미션 시작!');}
+function startGame(coward=false){cowardMode=coward;reset();setMode('playing');$('moveHint').hidden=false;updateHUD();announce('하굣길 미션 시작!');}
 function showMenu(){reset();setMode('menu');updateRecords();}
-$('start').addEventListener('click',startGame);$('retry').addEventListener('click',startGame);
+$('start').addEventListener('click',()=>startGame(false));$('cowardStart').addEventListener('click',()=>startGame(true));$('retry').addEventListener('click',()=>startGame(cowardMode));
 $('pause').addEventListener('click',()=>{if(mode==='playing')setMode('paused');});$('resume').addEventListener('click',()=>setMode('playing'));$('quit').addEventListener('click',showMenu);$('home').addEventListener('click',showMenu);
 function showInfo(k,title,markup){$('infoKicker').textContent=k;$('infoTitle').textContent=title;$('infoBody').innerHTML=markup;setMode('info');}
 $('help').addEventListener('click',()=>showInfo('HOW TO PLAY','조작 방법','<ul><li><strong>이동:</strong> 화면 아무 곳에서나 손가락을 누르고 원하는 방향으로 드래그하세요. 떼면 멈춥니다.</li><li><strong>공격:</strong> 가장 가까운 몬스터에게 자동으로 분필을 던집니다.</li><li><strong>강화:</strong> 경험치를 모으면 레벨업에 도전합니다. 짝수 레벨로 올라갈 때는 퀴즈 없이 능력을 하나 선택하세요. 홀수 레벨로 올라갈 때는 전체 화학 문제를 무작위 순서로 풀고 요구된 문제를 모두 맞힌 후 능력을 선택합니다. 목표 레벨 3은 1문제, 5·7·9는 2문제, 11·13은 3문제, 15·17·19는 4문제, 21 이상의 홀수 레벨은 5문제입니다. 한 번의 도전에서 총 2회 틀리면 해당 필요 경험치를 소모하고 레벨업에 실패합니다. 강화는 이번 게임 내내 누적됩니다. 정답을 맞힌 퀴즈는 212문제를 모두 맞힐 때까지 다시 나오지 않습니다. 레벨 5부터 황금빛 분필, 15부터 검붉은 분필, 20부터 캐릭터의 발광, 25부터 날개가 나타납니다. 레벨 10·15·20부터 필요 경험치는 기존의 2·3·4배로 증가합니다.</li><li><strong>목표:</strong> 체력이 남아 있는 동안 계속 플레이합니다. 몬스터 한 마리당 1점입니다.</li><li><strong>아이템:</strong> 필드 공격·이동 강화는 60초 동안 적용됩니다. 체력이 50 이하이면 근처에 구급상자가 생성되며, 획득하면 체력을 회복합니다. 피격 직후 0.3초 동안 추가 피해를 받지 않습니다.</li><li><strong>난이도:</strong> 25초마다 웨이브가 진행되며, 웨이브와 영구 강화가 진행될수록 몬스터가 더 자주, 빠르게 등장합니다. 일시적인 필드 버프는 이 난이도 계산에 반영되지 않습니다.</li><li><strong>보스:</strong> 3웨이브마다 등장하며 0.3초간 돌진을 예고합니다. 붉은 돌진 경로에서 옆으로 피하세요.</li><li><strong>특수 몬스터:</strong> 5웨이브마다 붉은 원으로 0.3초 예고한 뒤 거대 시험지가 낙하합니다. 기존 특수 몬스터가 살아 있으면 다음 출현은 건너뜁니다.</li><li>PC에서는 방향키 또는 WASD로 이동합니다.</li></ul>'));
@@ -772,19 +773,22 @@ function difficultyAt(elapsed,p=player) {
   const mobility=Math.max(0,p.speed/BASE_COMBAT.speed-1);
   const ramp=stage/(stage+5);
   const hpBoost=stage>=9?1.5:1, spawnBoost=stage>=2?1.5:1;
+  // Normal mode: fixed reductions relative to v1.17.2 at 90s and 120s.
+  const lateHp=cowardMode||elapsed<90?1:.8;
+  const lateSpawn=cowardMode||elapsed<90?1:elapsed<120?.8:.5;
   return {
     stage,power,mobility,
-    hpMultiplier:hpBoost*(1+.22*stage+.040*stage*stage)*Math.pow(2,power*(.17+.20*ramp)),
-    bossHpMultiplier:hpBoost*(1+.29*stage+.050*stage*stage)*Math.pow(2,power*(.22+.22*ramp)),
+    hpMultiplier:lateHp*hpBoost*(1+.22*stage+.040*stage*stage)*Math.pow(2,power*(.17+.20*ramp)),
+    bossHpMultiplier:lateHp*hpBoost*(1+.29*stage+.050*stage*stage)*Math.pow(2,power*(.22+.22*ramp)),
     speedMultiplier:1+.040*stage+(.052+.032*ramp)*power+(.31+.28*ramp)*mobility,
     damageMultiplier:(1+.090*stage+.009*stage*stage)*(1+.035*power),
-    spawnRate:spawnBoost*(.90+.164*stage+.0103*stage*stage)*(1+(.153+.05*ramp)*power+.06*mobility)*MONSTER_SPAWN_RATE_MULTIPLIER
+    spawnRate:lateSpawn*spawnBoost*(.90+.164*stage+.0103*stage*stage)*(1+(.153+.05*ramp)*power+.06*mobility)*MONSTER_SPAWN_RATE_MULTIPLIER
   };
 }
 function enemyStats(base,elapsed,boss,profile=difficultyAt(elapsed)) {
   return {
-    hp:Math.round(base.hp*(boss?profile.bossHpMultiplier*0.5:profile.hpMultiplier)),
-    speed:base.speed*profile.speedMultiplier*MONSTER_WALK_SPEED_MULTIPLIER,
+    hp:Math.round(base.hp*(boss?profile.bossHpMultiplier*0.5:profile.hpMultiplier)*(cowardMode?.5:1)),
+    speed:base.speed*profile.speedMultiplier*MONSTER_WALK_SPEED_MULTIPLIER*(cowardMode?.5:1),
     damage:base.damage*profile.damageMultiplier
   };
 }
@@ -957,7 +961,7 @@ function moveBoss(enemy,dt) {
     enemy.dashState='windup';
     // Use the unscaled pursuit reference for the original high-wave dash speed.
     const dashReference=enemy.baseSpeed===undefined?enemy.speed/MONSTER_WALK_SPEED_MULTIPLIER:enemy.baseSpeed*difficultyAt(time).speedMultiplier;
-    enemy.dashSpeed=Math.max(BOSS_CHARGE.speed,dashReference*2.5);
+    enemy.dashSpeed=Math.max(BOSS_CHARGE.speed,dashReference*2.5)*(cowardMode?.5:1);
     enemy.dashX=(player.x-enemy.x)/distance;
     enemy.dashY=(player.y-enemy.y)/distance;
     enemy.dashTimer=BOSS_CHARGE.windup;
@@ -1126,12 +1130,13 @@ function update(dt){
  if (wave+1>=nextSpecialWave) {
    // Consume this scheduled wave regardless of whether a special is alive.
    // Never queue up skipped waves for later.
-   nextSpecialWave=(Math.floor((wave+1)/SPECIAL_WAVE_INTERVAL)+1)*SPECIAL_WAVE_INTERVAL;
+   const interval=SPECIAL_WAVE_INTERVAL;
+   nextSpecialWave=(Math.floor((wave+1)/interval)+1)*interval;
    scheduleSpecialDrop();
  }
  updateSpecialDrop(difficulty);
  if (wave+1>=nextBossWave) {
-   const bossType=BOSS_ROTATION[(nextBossWave/BOSS_WAVE_INTERVAL-1)%BOSS_ROTATION.length];
+   const bossType=BOSS_ROTATION[(nextBossWave/(BOSS_WAVE_INTERVAL)-1)%BOSS_ROTATION.length];
    if(spawn(bossType,true,false,difficulty)) {
      announce(nextBossWave+' 웨이브 · '+MONSTERS[bossType].name+' 등장!');
      nextBossWave+=BOSS_WAVE_INTERVAL;
@@ -1161,7 +1166,7 @@ function update(dt){
    e.flash=Math.max(0,e.flash-dt);
    // Update ordinary walking speed even for monsters already on the field.
    // HP and damage are fixed at spawn, and a committed boss dash keeps its vector and speed.
-   if (e.baseSpeed!==undefined) e.speed=e.baseSpeed*difficulty.speedMultiplier*MONSTER_WALK_SPEED_MULTIPLIER;
+   if (e.baseSpeed!==undefined) e.speed=e.baseSpeed*difficulty.speedMultiplier*MONSTER_WALK_SPEED_MULTIPLIER*(cowardMode?.5:1);
    const d=e.boss?moveBoss(e,dt):followEnemy(e,dt);
    if (d<e.r+6 && player.inv<=0 && !activeBuff('shield')) {
      const damage=e.damage;

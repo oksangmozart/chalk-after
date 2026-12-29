@@ -352,7 +352,7 @@ const keys=new Set();let pointer=null,joy={x:0,y:0,dx:0,dy:0},input={x:0,y:0};
 function clearInput(){keys.clear();pointer=null;joy.dx=joy.dy=0;input.x=input.y=0;}
 function newPlayer() {
   return {
-    x:160,y:213,previousX:160,previousY:213,hp:100,maxHp:100,speed:BASE_COMBAT.speed,damage:BASE_COMBAT.damage,fireRate:BASE_COMBAT.fireRate,multi:1,
+    x:160,y:213,previousX:160,previousY:213,hp:100,maxHp:100,reviveKits:0,speed:BASE_COMBAT.speed,damage:BASE_COMBAT.damage,fireRate:BASE_COMBAT.fireRate,multi:1,
     range:BASE_COMBAT.range,pickup:42,armor:0,aura:0,regen:0,inv:0,face:1,weaponLv:1,
     boltSpeed:BASE_COMBAT.boltSpeed,pierce:0,critical:0,volleys:0,onKillHeal:0,xpBonus:0,recoveryTime:1
   };
@@ -387,7 +387,7 @@ function showMenu(){reset();setMode('menu');updateRecords();}
 $('start').addEventListener('click',()=>startGame(false));$('cowardStart').addEventListener('click',()=>startGame(true));$('retry').addEventListener('click',()=>startGame(cowardMode));
 $('pause').addEventListener('click',()=>{if(mode==='playing')setMode('paused');});$('resume').addEventListener('click',()=>setMode('playing'));$('quit').addEventListener('click',showMenu);$('home').addEventListener('click',showMenu);
 function showInfo(k,title,markup){$('infoKicker').textContent=k;$('infoTitle').textContent=title;$('infoBody').innerHTML=markup;setMode('info');}
-$('help').addEventListener('click',()=>showInfo('HOW TO PLAY','조작 방법','<ul><li><strong>이동:</strong> 화면 아무 곳에서나 손가락을 누르고 원하는 방향으로 드래그하세요. 떼면 멈춥니다.</li><li><strong>공격:</strong> 가장 가까운 몬스터에게 자동으로 분필을 던집니다.</li><li><strong>강화:</strong> 경험치를 모으면 레벨업에 도전합니다. 짝수 레벨로 올라갈 때는 퀴즈 없이 능력을 하나 선택하세요. 홀수 레벨로 올라갈 때는 전체 화학 문제를 무작위 순서로 풀고 요구된 문제를 모두 맞힌 후 능력을 선택합니다. 목표 레벨 3은 1문제, 5·7·9는 2문제, 11·13은 3문제, 15·17·19는 4문제, 21 이상의 홀수 레벨은 5문제입니다. 한 번의 도전에서 총 2회 틀리면 해당 필요 경험치를 소모하고 레벨업에 실패합니다. 강화는 이번 게임 내내 누적됩니다. 정답을 맞힌 퀴즈는 212문제를 모두 맞힐 때까지 다시 나오지 않습니다. 레벨 5부터 황금빛 분필, 15부터 검붉은 분필, 20부터 캐릭터의 발광, 25부터 날개가 나타납니다. 레벨 10·15·20부터 필요 경험치는 기존의 2·3·4배로 증가합니다.</li><li><strong>목표:</strong> 체력이 남아 있는 동안 계속 플레이합니다. 몬스터 한 마리당 1점입니다.</li><li><strong>아이템:</strong> 필드 공격·이동 강화는 60초 동안 적용됩니다. 체력이 50 이하이면 근처에 구급상자가 생성되며, 획득하면 체력을 회복합니다. 피격 직후 0.3초 동안 추가 피해를 받지 않습니다.</li><li><strong>난이도:</strong> 25초마다 웨이브가 진행되며, 웨이브와 영구 강화가 진행될수록 몬스터가 더 자주, 빠르게 등장합니다. 일시적인 필드 버프는 이 난이도 계산에 반영되지 않습니다.</li><li><strong>보스:</strong> 3웨이브마다 등장하며 0.3초간 돌진을 예고합니다. 붉은 돌진 경로에서 옆으로 피하세요.</li><li><strong>특수 몬스터:</strong> 5웨이브마다 붉은 원으로 0.3초 예고한 뒤 거대 시험지가 낙하합니다. 기존 특수 몬스터가 살아 있으면 다음 출현은 건너뜁니다.</li><li>PC에서는 방향키 또는 WASD로 이동합니다.</li></ul>'));
+$('help').addEventListener('click',()=>showInfo('HOW TO PLAY','조작 방법','<ul><li><strong>이동:</strong> 화면 아무 곳에서나 손가락을 누르고 원하는 방향으로 드래그하세요. 떼면 멈춥니다.</li><li><strong>공격:</strong> 가장 가까운 몬스터에게 자동으로 분필을 던집니다.</li><li><strong>강화:</strong> 경험치를 모으면 레벨업에 도전합니다. 짝수 레벨로 올라갈 때는 퀴즈 없이 능력을 하나 선택하세요. 홀수 레벨로 올라갈 때는 전체 화학 문제를 무작위 순서로 풀고 요구된 문제를 모두 맞힌 후 능력을 선택합니다. 목표 레벨 3은 1문제, 5·7·9는 2문제, 11·13은 3문제, 15·17·19는 4문제, 21 이상의 홀수 레벨은 5문제입니다. 한 번의 도전에서 총 2회 틀리면 해당 필요 경험치를 소모하고 레벨업에 실패합니다. 강화는 이번 게임 내내 누적됩니다. 정답을 맞힌 퀴즈는 212문제를 모두 맞힐 때까지 다시 나오지 않습니다. 레벨 5부터 황금빛 분필, 15부터 검붉은 분필, 20부터 캐릭터의 발광, 25부터 날개가 나타납니다. 레벨 10·15·20부터 필요 경험치는 기존의 2·3·4배로 증가합니다.</li><li><strong>목표:</strong> 체력이 남아 있는 동안 계속 플레이합니다. 몬스터 한 마리당 1점입니다.</li><li><strong>아이템:</strong> 필드 공격·이동 강화는 60초 동안 적용됩니다. 체력이 50 이하이면 근처에 구급상자가 생성되며, 획득하면 체력을 회복합니다. 피격 직후 1초 동안 추가 피해를 받지 않습니다. 레벨 10마다 부활 키트 1개를 획득하며, 체력이 0이 되면 자동으로 1개를 사용하여 최대 체력으로 부활합니다.</li><li><strong>난이도:</strong> 25초마다 웨이브가 진행되며, 웨이브와 영구 강화가 진행될수록 몬스터가 더 자주, 빠르게 등장합니다. 일시적인 필드 버프는 이 난이도 계산에 반영되지 않습니다.</li><li><strong>보스:</strong> 3웨이브마다 등장하며 0.3초간 돌진을 예고합니다. 붉은 돌진 경로에서 옆으로 피하세요.</li><li><strong>특수 몬스터:</strong> 5웨이브마다 붉은 원으로 0.3초 예고한 뒤 거대 시험지가 낙하합니다. 기존 특수 몬스터가 살아 있으면 다음 출현은 건너뜁니다.</li><li>PC에서는 방향키 또는 WASD로 이동합니다.</li></ul>'));
 window.showGameInstallHelp=()=>showInfo('INSTALL','홈 화면에 설치','<ol><li><strong>갤럭시 Chrome:</strong> 메뉴(⋮) → 앱 설치 또는 홈 화면에 추가.</li><li><strong>아이폰 Safari:</strong> 공유 메뉴 → 홈 화면에 추가 → 웹 앱으로 열기(표시될 경우).</li><li>홈 화면 아이콘으로 실행한 뒤 인터넷 연결을 끄고 다시 실행되는지 확인하세요.</li></ol><div class="note">최초 접속에는 HTTPS 웹 호스팅과 인터넷이 필요합니다. 캐시가 유지되면 이후 오프라인으로 플레이할 수 있습니다. 브라우저 저장 공간이 삭제되면 다시 접속해야 합니다.</div>');
 $('closeInfo').addEventListener('click',()=>setMode('menu'));
 function updateHUD() {
@@ -396,6 +396,7 @@ function updateHUD() {
   $('timer').textContent=fmt(time);
   $('kills').textContent=kills;
   $('level').textContent='LV. '+level;
+  $('reviveInfo').textContent='부활 '+player.reviveKits+'개';
   $('xpBar').style.width=clamp(xp/xpNeed*100,0,100)+'%';
   $('wave').textContent=wave+1+' 웨이브';
   $('weaponInfo').textContent='분필 ×'+player.multi+' · 공격 '+Number(player.damage.toFixed(2))+' · 초당 '+Number(player.fireRate.toFixed(2))+'회';
@@ -515,6 +516,7 @@ function updateQuizHeader() {
 }
 
 function showQuestion() {
+  document.activeElement?.blur?.();
   activeQuestion = nextQuestion();
   questionAnswered = false;
   setMode('quiz');
@@ -530,7 +532,7 @@ function showQuestion() {
     button.type = 'button';
     button.className = 'quiz-choice';
     button.textContent = answer;
-    button.addEventListener('click',()=>{if(activeQuestion===presented)answerQuestion(answer);});
+    button.addEventListener('click',()=>{button.blur();if(activeQuestion===presented)answerQuestion(answer);});
     $('quizChoices').append(button);
   }
   $('quizPrompt').focus?.({preventScroll:true});
@@ -642,6 +644,7 @@ function showUpgrades() {
       applyUpgrade(upgrade);
       xp = Math.max(0,xp-xpNeed);
       level++;
+      if(level%10===0){player.reviveKits++;announce('부활 키트 +1');}
       for(const bullet of bullets) bullet.tier=chalkTier(level);
       xpNeed = experienceNeeded(level);
       quizCorrect=0;quizWrong=0;quizRequired=0;roundCompleted.clear();
@@ -774,7 +777,7 @@ function difficultyAt(elapsed,p=player) {
   const ramp=stage/(stage+5);
   const hpBoost=stage>=9?1.5:1, spawnBoost=stage>=2?1.5:1;
   // Normal mode: fixed reductions relative to v1.17.2 at 90s and 120s.
-  const lateHp=cowardMode||elapsed<90?1:.8;
+  const lateHp=cowardMode||elapsed<90?1:elapsed<120?.8:.7;
   const lateSpawn=cowardMode||elapsed<90?1:elapsed<120?.8:.5;
   return {
     stage,power,mobility,
@@ -1173,7 +1176,10 @@ function update(dt){
      player.hp=Math.max(0,player.hp-damage);
      player.inv=player.recoveryTime;
      effects.push({x:player.x,y:player.y-14,vx:0,vy:-27,life:.48,text:'-'+Math.round(damage),color:'#ff9690'});
-     if (player.hp<=0) {endGame();return;}
+     if (player.hp<=0) {
+       if(player.reviveKits>0){player.reviveKits--;player.hp=player.maxHp;player.inv=1;announce('부활!');updateHUD();}
+       else {endGame();return;}
+     }
      ensureEmergencyMedkit();
    }
  }

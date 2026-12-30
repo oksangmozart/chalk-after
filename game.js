@@ -368,6 +368,9 @@ function monsterWalkingSpeed(baseSpeed,profile,priority=false) {
 const MONSTER_SPAWN_RATE_MULTIPLIER=.85;
 const SPECIAL_WARNING=.3, SPECIAL_FALL=.10, SPECIAL_RADIUS=22;
 const BASE_COMBAT=Object.freeze({speed:BASE_MOVEMENT_SPEED,damage:6,fireRate:1/.54,range:80,boltSpeed:205});
+// Apply once to actual damage at every level; keep the original growth and
+// difficulty calculation, avoiding accumulated rounding or enemy scaling.
+const PLAYER_ATTACK_MULTIPLIER=1.1;
 const MAX_ENEMIES=150, MAX_RANGE=200;
 // Keep the existing difficulty curve for identical absolute player builds,
 // even when the player's starting stats are changed.
@@ -519,6 +522,7 @@ const upgrades = [
 const LEVEL_GROWTH={damage:3.45,fireRate:.12,speed:3,range:3};
 
 function displayStat(upgrade,value) {
+  if(upgrade.key==='damage')value*=PLAYER_ATTACK_MULTIPLIER;
   if (upgrade.percent) return Math.round(value*100)+'%';
   return String(Number(value.toFixed(upgrade.precision||0)))+(upgrade.unit||'');
 }
@@ -1315,7 +1319,7 @@ function drawBossLane(enemy,x,y) {
 
 // Revival alone enables the temporary boost. Use the same countdown as damage immunity.
 function revivalBoostActive(){return player.revivalBoost&&player.inv>0;}
-function effectiveAttackDamage(){return player.damage*(revivalBoostActive()?REVIVAL_ATTACK_MULTIPLIER:1);}
+function effectiveAttackDamage(){return player.damage*PLAYER_ATTACK_MULTIPLIER*(revivalBoostActive()?REVIVAL_ATTACK_MULTIPLIER:1);}
 // All incoming attacks use the same invulnerability and revival rules as contact.
 function damagePlayer(amount) {
   if(mode!=='playing'||player.inv>0)return false;

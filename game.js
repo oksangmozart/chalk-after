@@ -353,10 +353,10 @@ const DIFFICULTY_RANGE_REFERENCE=180, DIFFICULTY_DAMAGE_REFERENCE=9;
 let spawnClock=0,shotClock=0,nextBossWave=BOSS_WAVE_INTERVAL,wave=0;
 let nextSpecialWave=SPECIAL_WAVE_INTERVAL,specialDrops=[];
 const BOMB_RADIUS=86;
-const PATTERN=Object.freeze({jumpWarning:.95,jumpFlight:.55,jumpRadius:35,radialWarning:1.1*2/3,
-  projectileCount:8,projectileSpeed:108,projectileRange:174,projectileRadius:3.5,
-  comboWave:15,comboJumpRayWarning:(.95+.55)*2/3});
-const ZIGZAG=Object.freeze({legs:3,angle:Math.PI/7.5,flankDuration:.48,minimumDistance:30});
+const PATTERN=Object.freeze({jumpWarning:.95,jumpFlight:.55,jumpRadius:35,radialWarning:.5,
+  projectileCount:8,projectileSpeed:216,projectileRange:174,projectileRadius:3.5,
+  comboWave:15,comboRadialWarning:.3});
+const CHAIN_DASH=Object.freeze({minLegs:3,maxLegs:5,distance:100});
 let enemyProjectiles=[],nextPatternAt=0;
 let announceUntil=0,growthUntil=0,walk=0,stride=0,previousWalk=0,previousStride=0,lastHud=0,gameTick=0;
 const keys=new Set();let pointer=null,joy={x:0,y:0,dx:0,dy:0},input={x:0,y:0};
@@ -426,7 +426,7 @@ function showMenu(){reset();setMode('menu');updateRecords();}
 $('start').addEventListener('click',()=>startGame(false));$('cowardStart').addEventListener('click',()=>startGame(true));$('retry').addEventListener('click',()=>startGame(cowardMode));
 $('pause').addEventListener('click',()=>{if(mode==='playing')setMode('paused');});$('resume').addEventListener('click',()=>setMode('playing'));$('quit').addEventListener('click',showMenu);$('home').addEventListener('click',showMenu);
 function showInfo(k,title,markup){$('infoKicker').textContent=k;$('infoTitle').textContent=title;$('infoBody').innerHTML=markup;setMode('info');}
-$('help').addEventListener('click',()=>showInfo('HOW TO PLAY','조작 방법','<ul><li><strong>이동:</strong> 화면 아무 곳에서나 손가락을 누르고 원하는 방향으로 드래그하세요. 떼면 멈춥니다.</li><li><strong>공격:</strong> 가장 가까운 몬스터에게 자동으로 분필을 던집니다.</li><li><strong>강화:</strong> 경험치를 모으면 레벨업에 도전합니다. 짝수 레벨로 올라갈 때는 퀴즈 없이 능력을 하나 선택하세요. 홀수 레벨로 올라갈 때는 전체 화학 문제를 무작위 순서로 풀고 요구된 문제를 모두 맞힌 후 능력을 선택합니다. 홀수 목표 레벨은 1문제를 맞히면 됩니다. 오답 후 다른 문제가 출제되며, 한 번의 도전에서 총 2회 틀리면 해당 필요 경험치를 소모하고 레벨업에 실패합니다. 강화는 이번 게임 내내 누적됩니다. 정답을 맞힌 퀴즈는 전체 문항을 모두 맞힐 때까지 다시 나오지 않습니다. 단, 오답 직후 남은 미정답 문항이 하나뿐이면 다른 복습 문항을 출제합니다. 레벨 5부터 황금빛 분필, 15부터 검붉은 분필, 20부터 캐릭터의 발광, 25부터 날개가 나타납니다. 레벨 10·15·20부터 필요 경험치는 기존의 2·3·4배로 증가합니다.</li><li><strong>목표:</strong> 체력이 남아 있는 동안 계속 플레이합니다. 몬스터 한 마리당 1점입니다.</li><li><strong>아이템:</strong> 필드 아이템은 자석, 구급상자, 폭탄 3종입니다. 자석은 필드의 모든 경험치 구슬을 끌어당깁니다. 폭탄은 주변 몬스터에게 범위 피해를 주며 5웨이브부터 5웨이브마다 강해집니다. 체력이 50 이하이면 근처에 구급상자가 생성되며, 획득하면 체력을 회복합니다. 피격 직후 1초 동안 추가 피해를 받지 않습니다. 레벨 10마다 부활 키트 1개를 획득하며, 체력이 0이 되면 자동으로 1개를 사용하여 최대 체력으로 부활합니다.</li><li><strong>난이도:</strong> 25초마다 웨이브가 진행되며, 웨이브와 영구 강화가 진행될수록 몬스터가 더 자주, 빠르게 등장합니다. 몬스터·보스·특수 몬스터의 체력은 기존 기준 대비 5웨이브부터 2배, 10웨이브부터 2.3배, 15웨이브부터 3배로 증가합니다.</li><li><strong>보스:</strong> 3웨이브마다 등장합니다. 일반 돌진, 3회 연속 지그재그 돌진, 붉은 원을 예고한 점프·지진 공격과 붉은 궤적을 예고한 사방 탄 공격을 합니다. 15웨이브부터 점프 착지와 일반·연속 돌진 시작 시 탄이 함께 퍼지는 혼합 공격도 등장합니다. 붉은 표시에서 벗어나거나 탄 사이로 피하세요.</li><li><strong>특수 몬스터:</strong> 5웨이브부터 붉은 원으로 예고한 뒤 거대 시험지가 낙하합니다. 여러 마리가 등장하는 웨이브에는 한 마리만 가까이 먼저 등장하고 나머지는 무작위 시간차와 위치로 등장합니다. 보스와 같은 점프·지진 공격 및 사방 탄 공격을 하며, 15웨이브부터 점프 착지 시 탄이 퍼집니다.</li><li>PC에서는 방향키 또는 WASD로 이동합니다.</li></ul>'));
+$('help').addEventListener('click',()=>showInfo('HOW TO PLAY','조작 방법','<ul><li><strong>이동:</strong> 화면 아무 곳에서나 손가락을 누르고 원하는 방향으로 드래그하세요. 떼면 멈춥니다.</li><li><strong>공격:</strong> 가장 가까운 몬스터에게 자동으로 분필을 던집니다.</li><li><strong>강화:</strong> 경험치를 모으면 레벨업에 도전합니다. 짝수 레벨로 올라갈 때는 퀴즈 없이 능력을 하나 선택하세요. 홀수 레벨로 올라갈 때는 전체 화학 문제를 무작위 순서로 풀고 요구된 문제를 모두 맞힌 후 능력을 선택합니다. 홀수 목표 레벨은 1문제를 맞히면 됩니다. 오답 후 다른 문제가 출제되며, 한 번의 도전에서 총 2회 틀리면 해당 필요 경험치를 소모하고 레벨업에 실패합니다. 강화는 이번 게임 내내 누적됩니다. 정답을 맞힌 퀴즈는 전체 문항을 모두 맞힐 때까지 다시 나오지 않습니다. 단, 오답 직후 남은 미정답 문항이 하나뿐이면 다른 복습 문항을 출제합니다. 레벨 5부터 황금빛 분필, 15부터 검붉은 분필, 20부터 캐릭터의 발광, 25부터 날개가 나타납니다. 레벨 10·15·20부터 필요 경험치는 기존의 2·3·4배로 증가합니다.</li><li><strong>목표:</strong> 체력이 남아 있는 동안 계속 플레이합니다. 몬스터 한 마리당 1점입니다.</li><li><strong>아이템:</strong> 필드 아이템은 자석, 구급상자, 폭탄 3종입니다. 자석은 필드의 모든 경험치 구슬을 끌어당깁니다. 폭탄은 주변 몬스터에게 범위 피해를 주며 5웨이브부터 5웨이브마다 강해집니다. 체력이 50 이하이면 근처에 구급상자가 생성되며, 획득하면 체력을 회복합니다. 피격 직후 1초 동안 추가 피해를 받지 않습니다. 레벨 10마다 부활 키트 1개를 획득하며, 체력이 0이 되면 자동으로 1개를 사용하여 최대 체력으로 부활합니다.</li><li><strong>난이도:</strong> 25초마다 웨이브가 진행되며, 웨이브와 영구 강화가 진행될수록 몬스터가 더 자주, 빠르게 등장합니다. 몬스터·보스·특수 몬스터의 체력은 기존 기준 대비 5웨이브부터 2배, 10웨이브부터 2.3배, 15웨이브부터 3배로 증가합니다.</li><li><strong>보스:</strong> 3웨이브마다 등장합니다. 일반 돌진, 3-5회 연속 돌진, 붉은 원을 예고한 점프·지진 공격과 붉은 궤적을 예고한 사방 탄 공격을 합니다. 연속 돌진은 구간마다 같은 거리를 이동하며 예고 중 플레이어를 조준하고 출발하면 방향이 고정됩니다. 사방 탄 예고는 0.5초입니다. 15웨이브부터 혼합 공격의 탄 예고는 0.3초이며, 연속 돌진 중 무작위 한 구간에서만 탄을 방사합니다. 붉은 표시에서 벗어나거나 탄 사이로 피하세요.</li><li><strong>특수 몬스터:</strong> 5웨이브부터 붉은 원으로 예고한 뒤 거대 시험지가 낙하합니다. 여러 마리가 등장하는 웨이브에는 한 마리만 가까이 먼저 등장하고 나머지는 무작위 시간차와 위치로 등장합니다. 보스와 같은 일반·연속 돌진, 점프·지진 공격 및 사방 탄 공격을 합니다. 15웨이브부터 점프 착지·일반 돌진·연속 돌진에 탄 방사를 결합한 혼합 공격을 합니다.</li><li>PC에서는 방향키 또는 WASD로 이동합니다.</li></ul>'));
 window.showGameInstallHelp=()=>showInfo('INSTALL','홈 화면에 설치','<ol><li><strong>갤럭시 Chrome:</strong> 메뉴(⋮) → 앱 설치 또는 홈 화면에 추가.</li><li><strong>아이폰 Safari:</strong> 공유 메뉴 → 홈 화면에 추가 → 웹 앱으로 열기(표시될 경우).</li><li>홈 화면 아이콘으로 실행한 뒤 인터넷 연결을 끄고 다시 실행되는지 확인하세요.</li></ol><div class="note">최초 접속에는 HTTPS 웹 호스팅과 인터넷이 필요합니다. 캐시가 유지되면 이후 오프라인으로 플레이할 수 있습니다. 브라우저 저장 공간이 삭제되면 다시 접속해야 합니다.</div>');
 $('closeInfo').addEventListener('click',()=>setMode('menu'));
 function updateHUD() {
@@ -1055,38 +1055,49 @@ function bossDashKind(enemy,elapsed=time) {
     ? ['normal','zigzag','normalRadial','zigzagRadial'] : ['normal','zigzag'];
   return kinds[(enemy.dashSequenceIndex??0)%kinds.length];
 }
+function aimDashAtPlayer(enemy) {
+  const dx=player.x-enemy.x,dy=player.y-enemy.y,distance=Math.hypot(dx,dy);
+  // Follow the live target only during the warning, never during travel.
+  enemy.dashTargetX=player.x;enemy.dashTargetY=player.y;
+  if(distance>1e-6){
+    enemy.dashX=dx/distance;enemy.dashY=dy/distance;
+  }else if(!Number.isFinite(enemy.dashX)||!Number.isFinite(enemy.dashY)||Math.hypot(enemy.dashX,enemy.dashY)<1e-6){
+    enemy.dashX=enemy.facing===-1?-1:1;enemy.dashY=0;
+  }
+  if(Math.abs(enemy.dashX)>.08)enemy.facing=Math.sign(enemy.dashX);
+}
 function prepareBossDashLeg(enemy) {
   const plan=enemy.dashPlan;
-  const dx=player.x-enemy.x,dy=player.y-enemy.y,distance=Math.hypot(dx,dy);
-  const aim=distance>1e-6?Math.atan2(dy,dx):Math.atan2(enemy.dashY||0,enemy.dashX||1);
-  // The first two legs flank opposite sides of the player's CURRENT location;
-  // the last leg is straight toward the newly sampled player position.
-  const flank=plan.zigzag&&plan.leg<plan.legs-1;
-  const direction=aim+(flank?plan.side*(plan.leg%2?-1:1)*ZIGZAG.angle:0);
-  enemy.dashX=Math.cos(direction);enemy.dashY=Math.sin(direction);
-  if(Math.abs(enemy.dashX)>.08)enemy.facing=Math.sign(enemy.dashX);
-  // Preserve normal dash duration/speed. For zigzag, shorten flanking legs
-  // so they can turn back toward the player instead of overshooting far away.
-  const speed=enemy.dashSpeed;
-  enemy.dashDuration=plan.zigzag
-    ? Math.min(flank?ZIGZAG.flankDuration:BOSS_CHARGE.dash,
-      Math.max(ZIGZAG.minimumDistance,flank?distance*.78:distance+enemy.r+8)/speed)
-    : BOSS_CHARGE.dash;
-  enemy.dashWarning=plan.radial?PATTERN.radialWarning:BOSS_CHARGE.windup;
+  aimDashAtPlayer(enemy);
+  // Every chained charge has the same nominal world-space distance,
+  // independent of distance to the player or wave-scaled dash speed.
+  enemy.dashDistance=plan.zigzag?CHAIN_DASH.distance:enemy.dashSpeed*BOSS_CHARGE.dash;
+  enemy.dashDuration=enemy.dashDistance/enemy.dashSpeed;
+  const burst=plan.radial&&!plan.radialFired&&plan.leg===plan.radialLeg;
+  enemy.dashWarning=burst?PATTERN.comboRadialWarning:BOSS_CHARGE.windup;
   enemy.dashTimer=enemy.dashWarning;
   enemy.dashState='windup';
-  enemy.dashRays=plan.radial?radialDirections(rand(0,TAU)):null;
-  if(plan.radial)nextPatternAt=Math.max(nextPatternAt,time+enemy.dashWarning+enemy.dashDuration+.25);
+  enemy.dashRays=burst?radialDirections(rand(0,TAU)):null;
+  if(burst)nextPatternAt=Math.max(nextPatternAt,time+enemy.dashWarning+enemy.dashDuration+.25);
 }
 function beginBossDash(enemy,kind=bossDashKind(enemy)) {
   const zigzag=kind==='zigzag'||kind==='zigzagRadial';
   const radial=kind==='normalRadial'||kind==='zigzagRadial';
   if(radial&&(waveNumberAt(time)<PATTERN.comboWave||time<nextPatternAt))return false;
-  // Use the original unscaled pursuit reference for all charged legs.
+  // Original unscaled pursuit reference for every charged leg; only the
+  // chain's distance/duration and its target behavior have changed.
   const dashReference=enemy.baseSpeed===undefined?enemy.speed/MONSTER_WALK_SPEED_MULTIPLIER:enemy.baseSpeed*difficultyAt(time).speedMultiplier;
   enemy.dashSpeed=Math.max(BOSS_CHARGE.speed,dashReference*2.5)*(cowardMode?.5:1);
-  enemy.dashPlan={kind,zigzag,radial,leg:0,legs:zigzag?ZIGZAG.legs:1,side:enemy.turn===-1?-1:1};
+  const legs=zigzag?CHAIN_DASH.minLegs+Math.floor(Math.random()*(CHAIN_DASH.maxLegs-CHAIN_DASH.minLegs+1)):1;
+  const radialLeg=radial?Math.floor(Math.random()*legs):-1;
+  enemy.dashPlan={kind,zigzag,radial,leg:0,legs,radialLeg,radialFired:false};
   enemy.dashSequenceIndex=(enemy.dashSequenceIndex??0)+1;
+  // Reserve the mixed sequence until its burst has occurred; later legs
+  // remain independent and never emit another burst.
+  if(radial){
+    const duration=zigzag?CHAIN_DASH.distance/enemy.dashSpeed:BOSS_CHARGE.dash;
+    nextPatternAt=Math.max(nextPatternAt,time+(radialLeg+1)*(BOSS_CHARGE.windup+duration)+.25);
+  }
   prepareBossDashLeg(enemy);
   return true;
 }
@@ -1120,14 +1131,19 @@ function dashBoss(enemy,dt) {
 function moveBoss(enemy,dt) {
   const distance=dist(enemy,player);
   if (enemy.dashState==='windup') {
+    // The final sample is taken on the very frame that the dash starts.
+    aimDashAtPlayer(enemy);
     enemy.dashTimer-=dt;
     if(enemy.dashTimer<=1e-7) {
       enemy.dashState='dash';
       enemy.dashTimer=enemy.dashDuration??BOSS_CHARGE.dash;
-      // Fire from the stationary, pre-announced origin exactly when charging
-      // begins. Each zigzag leg has a separate accurate radial telegraph.
+      // Fire from the announced origin at launch. At most one chosen leg
+      // of a mixed chain carries this warning and shot.
       if(enemy.dashRays){
-        fireEnemyRadial(enemy,{x:enemy.x,y:enemy.y,rays:enemy.dashRays});
+        if(enemy.dashPlan&&!enemy.dashPlan.radialFired){
+          fireEnemyRadial(enemy,{x:enemy.x,y:enemy.y,rays:enemy.dashRays});
+          enemy.dashPlan.radialFired=true;
+        }
         enemy.dashRays=null;
       }
     }
@@ -1143,13 +1159,15 @@ function moveBoss(enemy,dt) {
     return distance;
   }
   enemy.dashTimer=Math.max(0,(enemy.dashTimer??BOSS_CHARGE.cooldown)-dt);
-  if(enemy.dashTimer===0&&distance>enemy.r+8&&distance<BOSS_CHARGE.reach&&beginBossDash(enemy))return distance;
+  // Specials often land close and then stay in contact; permit their
+  // announced charges even at that close range so the pattern is playable.
+  if(enemy.dashTimer===0&&(enemy.special||distance>enemy.r+8)&&distance<BOSS_CHARGE.reach&&beginBossDash(enemy))return distance;
   return followEnemy(enemy,dt);
 }
 
 function drawBossLane(enemy,x,y) {
   if(enemy.dashState!=='windup'||enemy.dead) return;
-  const length=(enemy.dashSpeed||BOSS_CHARGE.speed)*(enemy.dashDuration??BOSS_CHARGE.dash);
+  const length=enemy.dashDistance??(enemy.dashSpeed||BOSS_CHARGE.speed)*(enemy.dashDuration??BOSS_CHARGE.dash);
   const progress=clamp(1-enemy.dashTimer/(enemy.dashWarning??BOSS_CHARGE.windup),0,1);
   ctx.save();
   ctx.lineCap='butt';
@@ -1219,7 +1237,7 @@ function fireEnemyRadial(enemy,pattern) {
 function finishEnemyPattern(enemy) {
   enemy.pattern=null;enemy.jumpHeight=0;
   enemy.patternCooldown=rand(5.0,7.5);
-  if(enemy.boss)enemy.dashTimer=Math.max(enemy.dashTimer??0,.85);
+  if(enemy.boss||enemy.special)enemy.dashTimer=Math.max(enemy.dashTimer??0,.85);
 }
 function updateEnemyPattern(enemy,dt) {
   const p=enemy.pattern;
@@ -1249,8 +1267,8 @@ function movePriorityEnemy(enemy,dt) {
   // Pattern timers only count active game time, and never interrupt a committed dash.
   enemy.patternCooldown=Math.max(0,(enemy.patternCooldown??4)-dt);
   if(enemy.patternCooldown<=0&&time>=nextPatternAt&&dist(enemy,player)<=145&&
-      (!enemy.boss||!enemy.dashState||enemy.dashState==='walk')&&startEnemyPattern(enemy,enemy.nextPattern||'jump'))return Infinity;
-  return enemy.boss?moveBoss(enemy,dt):followEnemy(enemy,dt);
+      (!enemy.dashState||enemy.dashState==='walk')&&startEnemyPattern(enemy,enemy.nextPattern||'jump'))return Infinity;
+  return (enemy.boss||enemy.special)?moveBoss(enemy,dt):followEnemy(enemy,dt);
 }
 function updateEnemyProjectiles(dt) {
   const active=[];
@@ -1275,6 +1293,9 @@ function drawRadialLanes(rays,x,y) {
   for(const r of rays){ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+r.dx*PATTERN.projectileRange,y+r.dy*PATTERN.projectileRange);ctx.stroke();}
   ctx.restore();
 }
+function patternRadialVisible(p) {
+  return !!(p?.rays&&(p.kind!=='jump'||p.elapsed+1e-8>=PATTERN.jumpWarning+PATTERN.jumpFlight-PATTERN.comboRadialWarning));
+}
 function drawEnemyPattern(enemy,ox,oy) {
   const p=enemy.pattern;
   if(!p||enemy.dead)return;
@@ -1286,7 +1307,7 @@ function drawEnemyPattern(enemy,ox,oy) {
     ctx.strokeStyle='#fff0d7';ctx.lineWidth=1.6;ctx.beginPath();
     ctx.arc(x,y,PATTERN.jumpRadius-3,0,TAU*clamp(p.elapsed/(PATTERN.jumpWarning+PATTERN.jumpFlight),0,1));ctx.stroke();
   }
-  if(p.rays&&(p.kind!=='jump'||p.elapsed>=PATTERN.jumpWarning+PATTERN.jumpFlight-PATTERN.comboJumpRayWarning))drawRadialLanes(p.rays,x,y);
+  if(patternRadialVisible(p))drawRadialLanes(p.rays,x,y);
   ctx.restore();
 }
 function drawEnemyProjectile(b,ox,oy) {
@@ -1591,7 +1612,7 @@ function render(t,blend=1) {
  const px=W/2,py=H/2;
  const inView=enemies.filter(e=>e.x>ox-34&&e.x<ox+W+34&&e.y>oy-38&&e.y<oy+H+45);
  for(const enemy of enemies){
-   if(enemy.boss)drawBossLane(enemy,enemy.x-ox,enemy.y-oy);
+   if(enemy.boss||enemy.special)drawBossLane(enemy,enemy.x-ox,enemy.y-oy);
    drawEnemyPattern(enemy,ox,oy);
  }
  const entities=inView.concat([player]).sort((a,b)=>(a===player?camera.y:a.y)-(b===player?camera.y:b.y));

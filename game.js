@@ -302,19 +302,36 @@ function resize() {
   if(canvas.height!==H*RESOLUTION) canvas.height=H*RESOLUTION;
   ctx.setTransform(RESOLUTION,0,0,RESOLUTION,0,0);
   ctx.imageSmoothingEnabled=false;
-  updateViewportLabel();
   clearInput();
 }
-function updateViewportLabel(){
-  const w=Math.round(cssW),h=Math.round(cssH);if(!w||!h)return;
-  const short=Math.min(w,h),long=Math.max(w,h),scale=long/short;
-  const standard=[[1,'1:1'],[1.25,'4:5'],[4/3,'3:4'],[1.5,'2:3'],[1.6,'10:16'],[16/9,'9:16'],[2,'9:18']];
-  const match=standard.find(([r])=>Math.abs(r-scale)<.012);
-  let parts=match?match[1].split(':'):[9,String(Number((9*scale).toFixed(1)))];
-  if(w>h)parts.reverse();
-  $('viewportInfo').textContent=w+'×'+h+' · '+parts.join(':');
-  $('viewportInfo').title='현재 게임 화면 비율(가로:세로, CSS 픽셀)';
+// Mobile Safari's gesture events and touch fallbacks complement the viewport
+// and CSS touch-action rules. Ordinary single touches and scrolls stay usable.
+function preventPageZoom(event){if(event.cancelable!==false)event.preventDefault();}
+for(const event of ['gesturestart','gesturechange','gestureend','dblclick']){
+  document.addEventListener(event,preventPageZoom,{passive:false});
 }
+let lastZoomTap=null;
+function preventPinchZoom(event){
+  if(event.touches&&event.touches.length>1){
+    lastZoomTap=null;
+    preventPageZoom(event);
+  }
+}
+for(const event of ['touchstart','touchmove']){
+  document.addEventListener(event,preventPinchZoom,{passive:false});
+}
+document.addEventListener('touchcancel',()=>{lastZoomTap=null;},{passive:true});
+document.addEventListener('touchend',event=>{
+  if(event.touches?.length!==0||event.changedTouches?.length!==1||
+     event.target?.closest?.('button,a,input,select,textarea,[contenteditable]')){
+    lastZoomTap=null;return;
+  }
+  const touch=event.changedTouches[0],now=performance.now();
+  if(lastZoomTap&&now-lastZoomTap.at<=300&&
+     Math.hypot(touch.clientX-lastZoomTap.x,touch.clientY-lastZoomTap.y)<=24){
+    preventPageZoom(event);lastZoomTap=null;
+  }else lastZoomTap={at:now,x:touch.clientX,y:touch.clientY};
+},{passive:false});
 window.addEventListener('resize',resize,{passive:true});
 if(typeof ResizeObserver==='function'){new ResizeObserver(()=>{const b=canvas.getBoundingClientRect();if(b.width!==cssW||b.height!==cssH)resize();}).observe(canvas);}
 if(window.visualViewport)window.visualViewport.addEventListener('resize',()=>{const b=canvas.getBoundingClientRect();if(b.width!==cssW||b.height!==cssH)resize();},{passive:true});
@@ -342,6 +359,11 @@ let time=0, kills=0, level=1, xp=0, xpNeed=experienceNeeded(1);
 const WAVE_SECONDS=25, BOSS_WAVE_INTERVAL=3, SPECIAL_WAVE_INTERVAL=5, BOSS_END_WAVE=16;
 // Only ordinary pursuit speed is reduced; preserve the former boss-dash calculation.
 const MONSTER_WALK_SPEED_MULTIPLIER=2/3;
+const PRIORITY_WALK_SPEED_MULTIPLIER=.8;
+function monsterWalkingSpeed(baseSpeed,profile,priority=false) {
+  return baseSpeed*profile.speedMultiplier*MONSTER_WALK_SPEED_MULTIPLIER*
+    (priority?PRIORITY_WALK_SPEED_MULTIPLIER:1)*(cowardMode?.5:1);
+}
 // Scale ordinary monster arrivals only, without changing scheduled bosses/specials.
 const MONSTER_SPAWN_RATE_MULTIPLIER=.85;
 const SPECIAL_WARNING=.3, SPECIAL_FALL=.10, SPECIAL_RADIUS=22;
@@ -360,7 +382,10 @@ const PATTERN=Object.freeze({jumpWarning:.95,jumpFlight:.55,jumpRadius:35,radial
   projectileCount:8,projectileSpeed:216,projectileRange:174,projectileRadius:3.5,
   comboWave:15,comboRadialWarning:.3});
 const CHAIN_DASH=Object.freeze({minLegs:3,maxLegs:5,distance:100});
-let enemyProjectiles=[],nextPatternAt=0;
+// Each priority enemy owns its unified attack cooldown independently.
+const PRIORITY_ATTACK=Object.freeze({firstMin:2.16,firstMax:3.84,cooldownMin:3,cooldownMax:4.5,
+  reach:150,near:20,far:145,retry:.15});
+let enemyProjectiles=[];
 let announceUntil=0,growthUntil=0,walk=0,stride=0,previousWalk=0,previousStride=0,lastHud=0,gameTick=0;
 const keys=new Set();let pointer=null,joy={x:0,y:0,dx:0,dy:0},input={x:0,y:0};
 function clearInput(){keys.clear();pointer=null;joy.dx=joy.dy=0;input.x=input.y=0;}
@@ -375,7 +400,7 @@ player = newPlayer();
 function reset() {
   player = newPlayer();
   enemies=[]; bullets=[]; gems=[]; effects=[]; pickups=[];
-  enemyProjectiles=[];nextPatternAt=0;
+  enemyProjectiles=[];
   time=0; kills=0; level=1; xp=0; xpNeed=experienceNeeded(1);
   spawnClock=.2; shotClock=0; itemClock=12; wave=0; nextBossWave=BOSS_WAVE_INTERVAL;
   nextSpecialWave=SPECIAL_WAVE_INTERVAL;specialDrops=[];
@@ -766,6 +791,13 @@ function useFieldItem(kind) {
   updateHUD();
   return true;
 }
+function useAutomaticMedkits() {
+  // Do not consume at exactly 50 HP, outside gameplay, or after a lethal hit.
+  // Repeat only while the character remains below the threshold.
+  while(mode==='playing'&&player.hp>0&&player.hp<50&&player.fieldItems[0]>0) {
+    if(!useFieldItem(0))break;
+  }
+}
 for(let kind=0;kind<ITEMS.length;kind++){
   const button=$('fieldItem'+kind),icon=$('fieldItemIcon'+kind).getContext('2d');
   const {color,shape}=ITEMS[kind];
@@ -800,7 +832,7 @@ function gatherAllGems() {
 }
 function bombDamageFraction(waveNumber) {
   const tier=Math.floor(Math.max(0,waveNumber)/5);
-  return tier<=6?.20+.05*tier:.50+.15*(1-Math.pow(2/3,tier-6));
+  return 1.5*(tier<=6?.20+.05*tier:.50+.15*(1-Math.pow(2/3,tier-6)));
 }
 function detonateBomb() {
   const x=player.x,y=player.y,fraction=bombDamageFraction(waveNumberAt(time));
@@ -884,6 +916,7 @@ function updateItems(dt) {
     updateHUD();
     return false;
   });
+  useAutomaticMedkits();
   ensureEmergencyMedkit();
 }
 
@@ -944,7 +977,7 @@ function enemyStats(base,elapsed,boss,profile=difficultyAt(elapsed)) {
   return {
     hp:scaledEnemyMaxHp(originalHp,spawnWave,spawnHpFactor),
     originalHp,spawnHpFactor,
-    speed:base.speed*profile.speedMultiplier*MONSTER_WALK_SPEED_MULTIPLIER*(cowardMode?.5:1),
+    speed:monsterWalkingSpeed(base.speed,profile,boss),
     damage:base.damage*profile.damageMultiplier
   };
 }
@@ -958,9 +991,9 @@ function createEnemy(type,x,y,profile=difficultyAt(time),forceSpecial=false) {
   const {hp,originalHp,spawnHpFactor,speed,damage}=enemyStats(base,time,boss||special,profile);
   return {type,x,y,hp,maxHp:hp,speed,baseSpeed:base.speed,damage,r:base.r,xp:base.xp,
     boss,special,phase:rand(0,TAU),flash:0,turn:Math.random()<.5?1:-1,steer:0,style:base.style,
-    facing:1,dashState:'walk',dashTimer:1.4,originalHp,spawnHpFactor,
+    facing:1,dashState:'walk',dashTimer:0,originalHp,spawnHpFactor,
     ...(special?{name:specialMonsterName(type)}:{}),
-    ...(boss||special?{patternCooldown:rand(3.6,6.4),nextPattern:Math.random()<.5?'jump':'radial'}:{})};
+    ...(boss||special?{patternCooldown:rand(PRIORITY_ATTACK.firstMin,PRIORITY_ATTACK.firstMax)}:{})};
 }
 function applyWaveHealth(enemy,waveNumber) {
   if(enemy.dead||enemy.originalHp===undefined)return;
@@ -1130,7 +1163,39 @@ function segmentDistance(point,x,y,dx,dy) {
 function bossDashKind(enemy,elapsed=time) {
   const kinds=waveNumberAt(elapsed)>=PATTERN.comboWave
     ? ['normal','zigzag','normalRadial','zigzagRadial'] : ['normal','zigzag'];
-  return kinds[(enemy.dashSequenceIndex??0)%kinds.length];
+  return kinds[Math.floor(Math.random()*kinds.length)];
+}
+function priorityAttackWeights(distance,elapsed=time) {
+  const blend=clamp((distance-PRIORITY_ATTACK.near)/(PRIORITY_ATTACK.far-PRIORITY_ATTACK.near),0,1);
+  const dash=65-50*blend,jump=15+50*blend;
+  const mixed=waveNumberAt(elapsed)>=PATTERN.comboWave;
+  const charges=mixed?['normal','zigzag','normalRadial','zigzagRadial']:['normal','zigzag'];
+  const jumps=mixed?['jump','jumpRadial']:['jump'];
+  return [...charges.map(kind=>({kind,weight:dash/charges.length})),
+    ...jumps.map(kind=>({kind,weight:jump/jumps.length})),{kind:'radial',weight:20}];
+}
+function choosePriorityAttack(distance,elapsed=time) {
+  const weights=priorityAttackWeights(distance,elapsed);
+  let roll=Math.random()*100;
+  for(const {kind,weight} of weights){roll-=weight;if(roll<0)return kind;}
+  return weights.at(-1).kind;
+}
+function finishPriorityAttack(enemy) {
+  enemy.patternCooldown=rand(PRIORITY_ATTACK.cooldownMin,PRIORITY_ATTACK.cooldownMax);
+}
+function schedulePriorityAttack(dt) {
+  // Every idle boss/special has its own countdown, even while other
+  // priority enemies are attacking. No shared lock or inter-enemy pause.
+  for(const enemy of enemies){
+    if(enemy.dead||(!enemy.boss&&!enemy.special)||enemy.pattern||enemy.dashState!=='walk')continue;
+    enemy.patternCooldown=Math.max(0,(enemy.patternCooldown??PRIORITY_ATTACK.firstMin)-dt);
+    if(enemy.patternCooldown>0||dist(enemy,player)>=PRIORITY_ATTACK.reach)continue;
+    const kind=choosePriorityAttack(dist(enemy,player));
+    const started=kind==='jump'||kind==='jumpRadial'||kind==='radial'
+      ?startEnemyPattern(enemy,kind):beginBossDash(enemy,kind);
+    // Retry only this monster if a valid landing point is unavailable.
+    if(!started)enemy.patternCooldown=PRIORITY_ATTACK.retry;
+  }
 }
 function aimDashAtPlayer(enemy) {
   const dx=player.x-enemy.x,dy=player.y-enemy.y,distance=Math.hypot(dx,dy);
@@ -1155,26 +1220,18 @@ function prepareBossDashLeg(enemy) {
   enemy.dashTimer=enemy.dashWarning;
   enemy.dashState='windup';
   enemy.dashRays=burst?radialDirections(rand(0,TAU)):null;
-  if(burst)nextPatternAt=Math.max(nextPatternAt,time+enemy.dashWarning+enemy.dashDuration+.25);
 }
 function beginBossDash(enemy,kind=bossDashKind(enemy)) {
   const zigzag=kind==='zigzag'||kind==='zigzagRadial';
   const radial=kind==='normalRadial'||kind==='zigzagRadial';
-  if(radial&&(waveNumberAt(time)<PATTERN.comboWave||time<nextPatternAt))return false;
+  if(radial&&waveNumberAt(time)<PATTERN.comboWave)return false;
   // Original unscaled pursuit reference for every charged leg; only the
   // chain's distance/duration and its target behavior have changed.
-  const dashReference=enemy.baseSpeed===undefined?enemy.speed/MONSTER_WALK_SPEED_MULTIPLIER:enemy.baseSpeed*difficultyAt(time).speedMultiplier;
+  const dashReference=enemy.baseSpeed===undefined?enemy.speed/(MONSTER_WALK_SPEED_MULTIPLIER*PRIORITY_WALK_SPEED_MULTIPLIER):enemy.baseSpeed*difficultyAt(time).speedMultiplier;
   enemy.dashSpeed=Math.max(BOSS_CHARGE.speed,dashReference*2.5)*(cowardMode?.5:1);
   const legs=zigzag?CHAIN_DASH.minLegs+Math.floor(Math.random()*(CHAIN_DASH.maxLegs-CHAIN_DASH.minLegs+1)):1;
   const radialLeg=radial?Math.floor(Math.random()*legs):-1;
   enemy.dashPlan={kind,zigzag,radial,leg:0,legs,radialLeg,radialFired:false};
-  enemy.dashSequenceIndex=(enemy.dashSequenceIndex??0)+1;
-  // Reserve the mixed sequence until its burst has occurred; later legs
-  // remain independent and never emit another burst.
-  if(radial){
-    const duration=zigzag?CHAIN_DASH.distance/enemy.dashSpeed:BOSS_CHARGE.dash;
-    nextPatternAt=Math.max(nextPatternAt,time+(radialLeg+1)*(BOSS_CHARGE.windup+duration)+.25);
-  }
   prepareBossDashLeg(enemy);
   return true;
 }
@@ -1231,14 +1288,11 @@ function moveBoss(enemy,dt) {
     enemy.dashTimer-=dt;
     if(enemy.dashTimer<=1e-7) {
       enemy.dashState='walk';
-      enemy.dashTimer=BOSS_CHARGE.cooldown;
+      enemy.dashTimer=0;
+      finishPriorityAttack(enemy);
     }
     return distance;
   }
-  enemy.dashTimer=Math.max(0,(enemy.dashTimer??BOSS_CHARGE.cooldown)-dt);
-  // Specials often land close and then stay in contact; permit their
-  // announced charges even at that close range so the pattern is playable.
-  if(enemy.dashTimer===0&&(enemy.special||distance>enemy.r+8)&&distance<BOSS_CHARGE.reach&&beginBossDash(enemy))return distance;
   return followEnemy(enemy,dt);
 }
 
@@ -1273,6 +1327,7 @@ function damagePlayer(amount) {
     if(player.reviveKits>0){player.reviveKits--;player.hp=player.maxHp;player.inv=REVIVAL_SECONDS;player.revivalBoost=true;announce('부활!');updateHUD();}
     else {endGame();return true;}
   }
+  useAutomaticMedkits();
   updateHealthVignette();
   ensureEmergencyMedkit();
   return true;
@@ -1295,18 +1350,16 @@ function radialDirections(angle) {
   });
 }
 function startEnemyPattern(enemy,kind) {
-  if(kind==='jump'){
+  if(kind==='jump'||kind==='jumpRadial'){
+    if(kind==='jumpRadial'&&waveNumberAt(time)<PATTERN.comboWave)return false;
     const target=chooseJumpTarget(enemy);
     if(!target)return false;
-    const combo=waveNumberAt(time+PATTERN.jumpWarning+PATTERN.jumpFlight)>=PATTERN.comboWave;
-    enemy.pattern={kind,state:'warning',elapsed:0,fromX:enemy.x,fromY:enemy.y,x:target.x,y:target.y,
+    const combo=kind==='jumpRadial';
+    enemy.pattern={kind:'jump',state:'warning',elapsed:0,fromX:enemy.x,fromY:enemy.y,x:target.x,y:target.y,
       rays:combo?radialDirections(rand(0,TAU)):null};
   }else{
     enemy.pattern={kind:'radial',state:'warning',elapsed:0,x:enemy.x,y:enemy.y,rays:radialDirections(rand(0,TAU))};
   }
-  enemy.nextPattern=kind==='jump'?'radial':'jump';
-  // Prevent new simultaneous telegraphs from a cluster of priority monsters.
-  nextPatternAt=time+2.0;
   return true;
 }
 function fireEnemyRadial(enemy,pattern) {
@@ -1318,8 +1371,7 @@ function fireEnemyRadial(enemy,pattern) {
 }
 function finishEnemyPattern(enemy) {
   enemy.pattern=null;enemy.jumpHeight=0;
-  enemy.patternCooldown=rand(5.0,7.5);
-  if(enemy.boss||enemy.special)enemy.dashTimer=Math.max(enemy.dashTimer??0,.85);
+  finishPriorityAttack(enemy);
 }
 function updateEnemyPattern(enemy,dt) {
   const p=enemy.pattern;
@@ -1346,10 +1398,6 @@ function updateEnemyPattern(enemy,dt) {
 }
 function movePriorityEnemy(enemy,dt) {
   if(enemy.pattern){updateEnemyPattern(enemy,dt);return Infinity;}
-  // Pattern timers only count active game time, and never interrupt a committed dash.
-  enemy.patternCooldown=Math.max(0,(enemy.patternCooldown??4)-dt);
-  if(enemy.patternCooldown<=0&&time>=nextPatternAt&&dist(enemy,player)<=145&&
-      (!enemy.dashState||enemy.dashState==='walk')&&startEnemyPattern(enemy,enemy.nextPattern||'jump'))return Infinity;
   return (enemy.boss||enemy.special)?moveBoss(enemy,dt):followEnemy(enemy,dt);
 }
 function updateEnemyProjectiles(dt) {
@@ -1585,13 +1633,15 @@ function update(dt){
    if (shoot(volleys)) shotClock+=volleys/player.fireRate;
    else shotClock=.12;
  }
+ // Select each ready priority enemy's attack independently before movement.
+ schedulePriorityAttack(dt);
  // Movement style and wall detours share the same collision geometry as the player.
  for (const e of enemies) {
    if (e.dead) continue;
    e.flash=Math.max(0,e.flash-dt);
    // Update ordinary walking speed even for monsters already on the field.
    // Original spawn HP is preserved except for explicit wave health thresholds.
-   if (e.baseSpeed!==undefined) e.speed=e.baseSpeed*difficulty.speedMultiplier*MONSTER_WALK_SPEED_MULTIPLIER*(cowardMode?.5:1);
+   if (e.baseSpeed!==undefined) e.speed=monsterWalkingSpeed(e.baseSpeed,difficulty,e.boss||e.special);
    const d=e.boss||e.special?movePriorityEnemy(e,dt):followEnemy(e,dt);
    if(mode!=='playing')return;
    if(d<e.r+6)damagePlayer(e.damage);

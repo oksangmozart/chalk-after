@@ -159,23 +159,21 @@ h1 span {color: #923876; text-shadow: 2px 2px #fff8dd, 4px 4px #f2bfd9;}
 }
 
 /* Flexible safe-area HUD for phones, foldables, tablets and rotation. */
-.game-credit{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:3px 10px;
-  padding:3px 7px;min-width:0;color:#31566a;background:#fffdf1ed;border-radius:5px;font-size:11px;line-height:1.35;font-weight:750;pointer-events:none}
-#viewportInfo{white-space:nowrap;font-variant-numeric:tabular-nums;color:#496776;font-size:10px}
+
+
 
 
 .move-hint{bottom:calc(77px + env(safe-area-inset-bottom,0px));max-width:calc(100% - 24px);white-space:normal;text-align:center}
 .growth-notice{bottom:calc(105px + env(safe-area-inset-bottom,0px))}
 .dialog{width:min(100%,440px);max-height:100%;overflow:auto;overscroll-behavior:contain}
 .center-overlay{justify-content:center}
-@media (min-width:600px) and (min-height:620px){.dialog{width:min(100%,500px);padding:22px}.quiz-choice{min-height:62px}.game-credit{align-self:stretch;font-size:12px}}
-@media (max-width:380px){.game-credit{font-size:10px;gap:1px 5px}.game-credit #viewportInfo{font-size:9px}}
+@media (min-width:600px) and (min-height:620px){.dialog{width:min(100%,500px);padding:22px}.quiz-choice{min-height:62px}}
 @media (max-height:570px) and (orientation:landscape){
   #hud{gap:3px;padding-top:calc(4px + env(safe-area-inset-top,0px));padding-bottom:calc(4px + env(safe-area-inset-bottom,0px))}
   .move-hint{bottom:calc(61px + env(safe-area-inset-bottom,0px))}
   .growth-notice{bottom:calc(78px + env(safe-area-inset-bottom,0px))}
   .center-overlay{justify-content:safe center;padding-top:calc(5px + env(safe-area-inset-top,0px));padding-bottom:calc(5px + env(safe-area-inset-bottom,0px))}
-  .dialog{max-height:100%;margin:auto 0}.game-credit{padding:2px 5px}
+  .dialog{max-height:100%;margin:auto 0}
 }
 @media (max-height:400px) and (orientation:portrait){
   #hud{gap:3px}.move-hint{display:none}.menu-overlay{gap:6px}.menu-content{margin:0}.title-block{margin-bottom:6px}.character{min-height:78px}.character canvas{width:36px;height:36px}.title-block h1{font-size:32px}
@@ -230,6 +228,9 @@ h1 span {color: #923876; text-shadow: 2px 2px #fff8dd, 4px 4px #f2bfd9;}
 }
 @media(max-height:400px) and (orientation:portrait){.growth-notice{bottom:calc(130px + env(safe-area-inset-bottom,0px))}}
 
+/* v1.22.5: prevent touch zoom while preserving scroll inside dialogs. */
+html,body,#app{touch-action:pan-y}
+button{touch-action:manipulation}
 /* v1.22.2: same-sized main menu actions; creator credit is menu-only. */
 .menu-card .menu-action {
   display:flex;align-items:center;justify-content:center;gap:7px;
@@ -242,13 +243,12 @@ h1 span {color: #923876; text-shadow: 2px 2px #fff8dd, 4px 4px #f2bfd9;}
 .vital-label{flex-wrap:wrap;gap:2px 5px;min-width:0}
 #hpText{flex:none}
 #reviveInfo{font-size:14px;line-height:1.2;letter-spacing:.12em;white-space:normal;overflow-wrap:anywhere;min-width:0;max-width:100%}
-/* Only the existing display-ratio label remains at the bottom of play. */
-.game-credit{align-self:flex-end;justify-content:flex-end;padding:3px 7px}
-.move-hint{bottom:calc(110px + env(safe-area-inset-bottom,0px))}
-.growth-notice{bottom:calc(137px + env(safe-area-inset-bottom,0px))}
+
+.move-hint{bottom:calc(85px + env(safe-area-inset-bottom,0px))}
+.growth-notice{bottom:calc(112px + env(safe-area-inset-bottom,0px))}
 @media(max-height:570px) and (orientation:landscape){
   .menu-card .menu-action{height:39px;min-height:39px;padding:5px 8px;font-size:14px}
-  .move-hint{bottom:calc(91px + env(safe-area-inset-bottom,0px))}
-  .growth-notice{bottom:calc(116px + env(safe-area-inset-bottom,0px))}
+  .move-hint{bottom:calc(70px + env(safe-area-inset-bottom,0px))}
+  .growth-notice{bottom:calc(95px + env(safe-area-inset-bottom,0px))}
 }
-@media(max-height:400px) and (orientation:portrait){.growth-notice{bottom:calc(116px + env(safe-area-inset-bottom,0px))}}
+@media(max-height:400px) and (orientation:portrait){.growth-notice{bottom:calc(95px + env(safe-area-inset-bottom,0px))}}

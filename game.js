@@ -370,14 +370,14 @@ const SPECIAL_WARNING=.3, SPECIAL_FALL=.10, SPECIAL_RADIUS=22;
 const BASE_COMBAT=Object.freeze({speed:BASE_MOVEMENT_SPEED,damage:6,fireRate:1/.54,range:80,boltSpeed:205});
 // Apply once to actual damage at every level; keep the original growth and
 // difficulty calculation, avoiding accumulated rounding or enemy scaling.
-const PLAYER_ATTACK_MULTIPLIER=1.1;
+const PLAYER_ATTACK_MULTIPLIER=1.32;
 const MAX_ENEMIES=150, MAX_RANGE=200;
 // Keep the existing difficulty curve for identical absolute player builds,
 // even when the player's starting stats are changed.
 const DIFFICULTY_RANGE_REFERENCE=180, DIFFICULTY_DAMAGE_REFERENCE=9;
 let spawnClock=0,shotClock=0,nextBossWave=BOSS_WAVE_INTERVAL,wave=0;
 let nextSpecialWave=SPECIAL_WAVE_INTERVAL,specialDrops=[];
-const BOMB_RADIUS=86;
+const BOMB_RADIUS=172;
 const FIELD_ITEM_LIMIT=3;
 const REVIVAL_SECONDS=2, REVIVAL_ATTACK_MULTIPLIER=3;
 const FIRST_REVIVAL_LEVEL=10, REVIVAL_LEVEL_INTERVAL=7;
@@ -830,8 +830,11 @@ function grantGem(gem) {
   gem.dead = true;
 }
 function gatherAllGems() {
-  // Mark the entire current field, even off-screen. XP is granted on arrival.
-  for (const gem of gems) if(!gem.dead&&gem.magnetTime===undefined) gem.magnetTime=rand(1.05,1.6);
+  // Snapshot the entire field at activation; no radius, viewport, or age
+  // restriction. Newly spawned gems are not part of this use. Keep any
+  // already-attracted gems on their original flight, without duplicate XP.
+  const snapshot=gems.filter(gem=>!gem.dead);
+  for(const gem of snapshot)if(gem.magnetTime===undefined)gem.magnetTime=rand(1.05,1.6);
   effects.push({ring:true,x:player.x,y:player.y,r:48,life:.48,max:.48,color:'#f2acd2'});
 }
 function bombDamageFraction(waveNumber) {
@@ -857,9 +860,18 @@ function updateGems(dt) {
     g.age+=dt;
     const dx=player.x-g.x,dy=player.y-6-g.y,d=Math.hypot(dx,dy);
     if(g.magnetTime!==undefined) {
-      const fraction=Math.min(1,dt/Math.max(dt,g.magnetTime));
-      g.x+=dx*fraction;g.y+=dy*fraction;g.magnetTime-=dt;
-      if(g.magnetTime<=1e-8||Math.hypot(player.x-g.x,player.y-6-g.y)<8)grantGem(g);
+      // Every captured gem reaches the live player within its flight time,
+      // even when far away, off-screen, or the player moves.
+      const remaining=g.magnetTime;
+      if(remaining<=dt+1e-8||d<8){
+        g.x=player.x;g.y=player.y-6;grantGem(g);
+      }else if(dt>0){
+        const fraction=dt/remaining;
+        g.x+=dx*fraction;g.y+=dy*fraction;g.magnetTime=remaining-dt;
+        if(Math.hypot(player.x-g.x,player.y-6-g.y)<8){
+          g.x=player.x;g.y=player.y-6;grantGem(g);
+        }
+      }
     }else{
       if(d<player.pickup&&d>0) {
         const step=Math.min(d,Math.max(50,140-d*1.1)*dt);
@@ -869,8 +881,9 @@ function updateGems(dt) {
     }
   }
   gems=gems.filter(g=>!g.dead&&(g.magnetTime!==undefined||g.age<110||dist(g,player)<player.pickup+10));
-  // Do not discard any magnetized gem during its flight.
-  let excess=Math.max(0,gems.length-350);
+  // In-flight snapshot gems are exempt from both expiration and storage
+  // limit; they must not displace new, non-magnetized field drops either.
+  let excess=Math.max(0,gems.reduce((n,g)=>n+(g.magnetTime===undefined?1:0),0)-350);
   if(excess)gems=gems.filter(g=>{if(g.magnetTime!==undefined||excess<=0)return true;excess--;return false;});
 }
 function spawnItem() {

@@ -1,17 +1,30 @@
 'use strict';
 (()=>{
   const el=document.getElementById('offlineStatus'), install=document.getElementById('install');
-  let promptEvent=null;
+  let promptEvent=null, installed=false, prompting=false;
   const standalone=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
-  function setStatus(text,ready=false){el.textContent=text;el.classList.toggle('ready',ready);}
-  function installText(){install.textContent=standalone()?'설치 안내':promptEvent?'앱 설치':'홈 화면에 설치';}
-  window.addEventListener('beforeinstallprompt',event=>{event.preventDefault();promptEvent=event;installText();});
-  window.addEventListener('appinstalled',()=>{promptEvent=null;installText();});
+  function installText(){
+    const done=installed||standalone();
+    install.textContent=done?'설치 완료':'홈 화면에 설치';
+    install.disabled=done||prompting;
+  }
+  window.addEventListener('beforeinstallprompt',event=>{
+    event.preventDefault();promptEvent=event;installed=false;installText();
+  });
+  window.addEventListener('appinstalled',()=>{installed=true;promptEvent=null;installText();});
   install.addEventListener('click',async()=>{
-    if(promptEvent){const current=promptEvent;promptEvent=null;try{await current.prompt();await current.userChoice;}catch(e){window.showGameInstallHelp();}installText();}
-    else window.showGameInstallHelp();
+    if(installed||standalone()||prompting)return;
+    if(!promptEvent){window.showGameInstallHelp();return;}
+    const current=promptEvent;promptEvent=null;prompting=true;installText();
+    try {
+      // Invoke the browser's native installation dialog in this click gesture.
+      await current.prompt();
+      await current.userChoice;
+    }catch(e){window.showGameInstallHelp();}
+    finally{prompting=false;installText();}
   });
   installText();
+  function setStatus(text,ready=false){el.textContent=text;el.classList.toggle('ready',ready);}
   if(!('serviceWorker' in navigator)||!window.isSecureContext){setStatus('설치용 HTTPS 필요');return;}
   let checkId=0;
   function checkReady(){

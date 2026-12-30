@@ -270,12 +270,12 @@ function moveEntity(entity,dx,dy,radius) {
     if (!blocked(entity.x,entity.y+sy,radius)) entity.y += sy;
   }
 }
-function spriteStudent(c,x,y,who,phase=0,facing=1,scale=1,flash=0,stride=0){
+function spriteStudent(c,x,y,who,phase=0,facing=1,scale=1,flash=0,stride=0,drawShadow=true){
  c.save();c.translate(x,y);c.scale(scale,scale);
  const P=(x,y,w,h,col)=>pixel(c,x,y,w,h,col), girl=who==='girl';
  const step=Math.sin(phase)*1.45*stride;
  const limb=(x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(x,y,w,h);};
- ellipse(c,0,2,7,2.6,'#17283e80');
+ if(drawShadow)ellipse(c,0,2,7,2.6,'#17283e80');
  // shoes and legs, backpack, uniform jacket.
  limb(-5,-5+step,4,6,'#303d57');limb(1,-5-step,4,6,'#303d57');limb(-5,0+step,4,2,'#151e32');limb(1,0-step,4,2,'#151e32');
  P(-8,-15,16,11,girl?'#493653':'#283c5c');P(-7,-14,14,8,girl?'#936784':'#52739a');P(-8,-13,3,8,girl?'#c38da0':'#7a99b7');P(5,-13,3,8,girl?'#704e74':'#3c547a');P(-7,-7,3,3,'#edbd96');P(4,-7,3,3,'#edbd96');
@@ -354,6 +354,8 @@ let spawnClock=0,shotClock=0,nextBossWave=BOSS_WAVE_INTERVAL,wave=0;
 let nextSpecialWave=SPECIAL_WAVE_INTERVAL,specialDrops=[];
 const BOMB_RADIUS=86;
 const FIELD_ITEM_LIMIT=3;
+const REVIVAL_SECONDS=2, REVIVAL_ATTACK_MULTIPLIER=3;
+const FIRST_REVIVAL_LEVEL=10, REVIVAL_LEVEL_INTERVAL=7;
 const PATTERN=Object.freeze({jumpWarning:.95,jumpFlight:.55,jumpRadius:35,radialWarning:.5,
   projectileCount:8,projectileSpeed:216,projectileRange:174,projectileRadius:3.5,
   comboWave:15,comboRadialWarning:.3});
@@ -365,7 +367,7 @@ function clearInput(){keys.clear();pointer=null;joy.dx=joy.dy=0;input.x=input.y=
 function newPlayer() {
   return {
     x:160,y:213,previousX:160,previousY:213,hp:100,maxHp:100,reviveKits:0,fieldItems:[0,0,0],speed:BASE_COMBAT.speed,damage:BASE_COMBAT.damage,fireRate:BASE_COMBAT.fireRate,multi:1,
-    range:BASE_COMBAT.range,pickup:42,armor:0,aura:0,regen:0,inv:0,face:1,weaponLv:1,
+    range:BASE_COMBAT.range,pickup:42,armor:0,aura:0,regen:0,inv:0,revivalBoost:false,face:1,weaponLv:1,
     boltSpeed:BASE_COMBAT.boltSpeed,pierce:0,critical:0,volleys:0,onKillHeal:0,xpBonus:0,recoveryTime:1
   };
 }
@@ -389,6 +391,7 @@ function setMode(next) {
   mode = next;
   clearInput();
   $('menu').hidden = next!=='menu' && next!=='info';
+  $('menuCredit').hidden = next!=='menu';
   $('hud').hidden = !['playing','paused','quiz','upgrade','result'].includes(next);
   $('hud').inert = next !== 'playing';
   $('healthVignette').hidden = $('hud').hidden;
@@ -430,8 +433,14 @@ function showMenu(){reset();setMode('menu');updateRecords();}
 $('start').addEventListener('click',()=>startGame(false));$('cowardStart').addEventListener('click',()=>startGame(true));$('retry').addEventListener('click',()=>startGame(cowardMode));
 $('pause').addEventListener('click',()=>{if(mode==='playing')setMode('paused');});$('resume').addEventListener('click',()=>setMode('playing'));$('quit').addEventListener('click',showMenu);$('home').addEventListener('click',showMenu);
 function showInfo(k,title,markup){$('infoKicker').textContent=k;$('infoTitle').textContent=title;$('infoBody').innerHTML=markup;setMode('info');}
-$('help').addEventListener('click',()=>showInfo('HOW TO PLAY','조작 방법','<ul><li><strong>이동:</strong> 화면 아무 곳에서나 손가락을 누르고 원하는 방향으로 드래그하세요. 떼면 멈춥니다.</li><li><strong>공격:</strong> 가장 가까운 몬스터에게 자동으로 분필을 던집니다.</li><li><strong>강화:</strong> 경험치를 모으면 레벨업에 도전합니다. 짝수 레벨로 올라갈 때는 퀴즈 없이 능력을 하나 선택하세요. 홀수 레벨로 올라갈 때는 전체 화학 문제를 무작위 순서로 풀고 요구된 문제를 모두 맞힌 후 능력을 선택합니다. 홀수 목표 레벨은 1문제를 맞히면 됩니다. 오답 후 다른 문제가 출제되며, 한 번의 도전에서 총 2회 틀리면 해당 필요 경험치를 소모하고 레벨업에 실패합니다. 강화는 이번 게임 내내 누적됩니다. 정답을 맞힌 퀴즈는 전체 문항을 모두 맞힐 때까지 다시 나오지 않습니다. 단, 오답 직후 남은 미정답 문항이 하나뿐이면 다른 복습 문항을 출제합니다. 레벨 5부터 황금빛 분필, 15부터 검붉은 분필, 20부터 캐릭터의 발광, 25부터 날개가 나타납니다. 레벨 10·15·20부터 필요 경험치는 기존의 2·3·4배로 증가합니다.</li><li><strong>목표:</strong> 체력이 남아 있는 동안 계속 플레이합니다. 몬스터 한 마리당 1점입니다.</li><li><strong>아이템:</strong> 필드 아이템은 자석, 구급상자, 폭탄 3종입니다. 획득하면 종류별 최대 3개까지 보관되며, 화면 하단 아이템창을 터치하면 1개를 사용합니다. 보관함이 가득 찬 아이템은 필드에 남습니다. 자석은 필드의 모든 경험치 구슬을 끌어당깁니다. 폭탄은 주변 몬스터에게 범위 피해를 주며 5웨이브부터 5웨이브마다 강해집니다. 체력이 50 이하이고 구급상자 보관함이 가득 차지 않으면 근처에 구급상자가 생성됩니다. 구급상자를 사용하면 최대 체력의 35%를 회복하며, 체력이 가득 차면 소모되지 않습니다. 체력이 부족할수록 화면 가장자리가 붉어집니다. 피격 직후 1초 동안 추가 피해를 받지 않습니다. 레벨 10마다 부활 키트 1개를 획득하며, 체력이 0이 되면 자동으로 1개를 사용하여 최대 체력으로 부활합니다.</li><li><strong>난이도:</strong> 25초마다 웨이브가 진행되며, 웨이브와 영구 강화가 진행될수록 몬스터가 더 자주, 빠르게 등장합니다. 몬스터·보스·특수 몬스터의 체력은 기존 기준 대비 5웨이브부터 2배, 10웨이브부터 2.3배, 15웨이브부터 3배로 증가합니다.</li><li><strong>보스:</strong> 3·6·9·12·15웨이브에 등장하며, 16웨이브부터 새 보스는 등장하지 않습니다. 이전 보스는 처치할 때까지 남을 수 있습니다. 일반 돌진, 3-5회 연속 돌진, 붉은 원을 예고한 점프·지진 공격과 붉은 궤적을 예고한 사방 탄 공격을 합니다. 연속 돌진은 구간마다 같은 거리를 이동하며 예고 중 플레이어를 조준하고 출발하면 방향이 고정됩니다. 돌진 예고는 구간마다 0.85초, 단독 사방 탄 예고는 0.5초입니다. 15웨이브부터 혼합 공격의 탄 예고는 0.3초이며, 연속 돌진 중 무작위 한 구간에서만 탄을 방사합니다. 붉은 표시에서 벗어나거나 탄 사이로 피하세요.</li><li><strong>특수 몬스터:</strong> 5웨이브부터 붉은 원으로 예고한 뒤 기존 몬스터 12종의 거대 모습 중 무작위 특수 몬스터가 낙하합니다. 16웨이브부터 보스 대신 특수 몬스터가 등장하며 일반 몬스터는 기존대로 출현합니다. 특수 몬스터는 기존 거대 시험지의 능력치를 기준으로 하되, 10웨이브부터 새로 등장하는 특수 몬스터의 체력은 기존 체력의 80%입니다. 여러 마리가 등장하는 웨이브에는 한 마리만 가까이 먼저 등장하고 나머지는 무작위 시간차와 위치로 등장합니다. 보스와 같은 일반·연속 돌진, 점프·지진 공격 및 사방 탄 공격을 합니다. 15웨이브부터 점프 착지·일반 돌진·연속 돌진에 탄 방사를 결합한 혼합 공격을 합니다.</li><li>PC에서는 방향키 또는 WASD로 이동합니다.</li></ul>'));
-window.showGameInstallHelp=()=>showInfo('INSTALL','홈 화면에 설치','<ol><li><strong>갤럭시 Chrome:</strong> 메뉴(⋮) → 앱 설치 또는 홈 화면에 추가.</li><li><strong>아이폰 Safari:</strong> 공유 메뉴 → 홈 화면에 추가 → 웹 앱으로 열기(표시될 경우).</li><li>홈 화면 아이콘으로 실행한 뒤 인터넷 연결을 끄고 다시 실행되는지 확인하세요.</li></ol><div class="note">최초 접속에는 HTTPS 웹 호스팅과 인터넷이 필요합니다. 캐시가 유지되면 이후 오프라인으로 플레이할 수 있습니다. 브라우저 저장 공간이 삭제되면 다시 접속해야 합니다.</div>');
+window.showGameInstallHelp=(singleFile=false)=>{
+  const localFile=singleFile||window.location?.protocol==='file:'||window.isSecureContext===false;
+  const note=localFile
+    ? '<div class="note">이 파일을 직접 열면 홈 화면에 PWA로 설치할 수 없습니다. PWA 폴더를 HTTPS 주소에 배포한 후 휴대폰 브라우저에서 접속하세요.</div>'
+    : '<div class="note">브라우저에서 설치 확인을 허용해야 합니다. 최초 온라인 접속 후 캐시가 유지되면 오프라인으로 실행할 수 있습니다.</div>';
+  showInfo('INSTALL','홈 화면에 설치',
+    '<ol><li><strong>갤럭시 Chrome:</strong> 설치 확인창이 뜨지 않으면 메뉴(⋮) → 앱 설치 또는 홈 화면에 추가를 선택하세요.</li><li><strong>아이폰 Safari:</strong> 공유 메뉴 → 홈 화면에 추가 → 웹 앱으로 열기(표시될 경우) → 추가를 선택하세요.</li></ol>'+note);
+};
 $('closeInfo').addEventListener('click',()=>setMode('menu'));
 function updateHUD() {
   $('hpText').textContent=Math.ceil(player.hp)+' / '+player.maxHp;
@@ -441,11 +450,12 @@ function updateHUD() {
   $('timer').textContent=fmt(time);
   $('kills').textContent=kills;
   $('level').textContent='LV. '+level;
-  $('reviveInfo').textContent='부활 '+player.reviveKits+'개';
+  const revive=$('reviveInfo');
+  revive.textContent='♥'.repeat(player.reviveKits);
+  revive.hidden=player.reviveKits===0;
+  revive.setAttribute('aria-label','부활 '+player.reviveKits+'회');
   $('xpBar').style.width=clamp(xp/xpNeed*100,0,100)+'%';
   $('wave').textContent=wave+1+' 웨이브';
-  $('weaponInfo').textContent='분필 ×'+player.multi+' · 공격 '+Number(player.damage.toFixed(2))+' · 초당 '+Number(player.fireRate.toFixed(2))+'회';
-  $('buffInfo').textContent='';
 }
 function updateHealthVignette() {
   const missing=1-clamp(player.hp/player.maxHp,0,1);
@@ -705,7 +715,7 @@ function showUpgrades() {
       applyUpgrade(upgrade);
       xp = Math.max(0,xp-xpNeed);
       level++;
-      if(level%10===0){player.reviveKits++;announce('부활 키트 +1');}
+      if(level>=FIRST_REVIVAL_LEVEL&&(level-FIRST_REVIVAL_LEVEL)%REVIVAL_LEVEL_INTERVAL===0){player.reviveKits++;announce('부활 키트 +1');}
       for(const bullet of bullets) bullet.tier=chalkTier(level);
       xpNeed = experienceNeeded(level);
       quizCorrect=0;quizWrong=0;quizRequired=0;roundCompleted.clear();
@@ -1249,14 +1259,18 @@ function drawBossLane(enemy,x,y) {
   if(enemy.dashRays&&enemy.dashTimer<=PATTERN.comboRadialWarning+1e-8)drawRadialLanes(enemy.dashRays,x,y);
 }
 
+// Revival alone enables the temporary boost. Use the same countdown as damage immunity.
+function revivalBoostActive(){return player.revivalBoost&&player.inv>0;}
+function effectiveAttackDamage(){return player.damage*(revivalBoostActive()?REVIVAL_ATTACK_MULTIPLIER:1);}
 // All incoming attacks use the same invulnerability and revival rules as contact.
 function damagePlayer(amount) {
   if(mode!=='playing'||player.inv>0)return false;
   player.hp=Math.max(0,player.hp-amount);
   player.inv=player.recoveryTime;
+  player.revivalBoost=false;
   effects.push({x:player.x,y:player.y-14,vx:0,vy:-27,life:.48,text:'-'+Math.round(amount),color:'#ff9690'});
   if(player.hp<=0) {
-    if(player.reviveKits>0){player.reviveKits--;player.hp=player.maxHp;player.inv=1;announce('부활!');updateHUD();}
+    if(player.reviveKits>0){player.reviveKits--;player.hp=player.maxHp;player.inv=REVIVAL_SECONDS;player.revivalBoost=true;announce('부활!');updateHUD();}
     else {endGame();return true;}
   }
   updateHealthVignette();
@@ -1410,7 +1424,7 @@ function shoot(volleys=1) {
   for (let volley=0;volley<volleys;volley++) {
     player.volleys++;
     const critical=player.critical>0 && player.volleys%3===0;
-    const damage=player.damage*(critical ? 1+player.critical : 1);
+    const damage=effectiveAttackDamage()*(critical ? 1+player.critical : 1);
     for (let i=0;i<player.multi;i++) {
       const targetIndex=i%targets.length;
       const target=targets[targetIndex];
@@ -1511,7 +1525,9 @@ window.addEventListener('keydown',e=>{const key=e.key.length===1?e.key.toLowerCa
 window.addEventListener('keyup',e=>keys.delete(e.key.length===1?e.key.toLowerCase():e.key));
 window.addEventListener('blur',()=>{if(mode==='playing')setMode('paused');else clearInput();});document.addEventListener('visibilitychange',()=>{if(document.hidden&&mode==='playing')setMode('paused');});
 function update(dt){
- time+=dt;gameTick+=dt;player.inv=player.inv-dt>1e-9?player.inv-dt:0;player.hp=Math.min(player.maxHp,player.hp+player.regen*dt);
+ time+=dt;gameTick+=dt;player.inv=player.inv-dt>1e-9?player.inv-dt:0;
+ if(player.inv===0)player.revivalBoost=false;
+ player.hp=Math.min(player.maxHp,player.hp+player.regen*dt);
  player.previousX=player.x;player.previousY=player.y;
  previousWalk=walk;previousStride=stride;
  const magnitude=inputDirection();
@@ -1623,6 +1639,47 @@ function drawPlayerEvolution(c,x,y,characterLevel,t) {
   }
   c.restore();
 }
+// Reuse two tiny transparent canvases. Outline follows the exact animated sprite alpha,
+// rather than a rectangular flash or a circle, and never affects collision geometry.
+let revivalRenderLayers=null;
+function drawRevivalStudent(c,x,y,who,phase,facing,strength) {
+  const width=32,height=40,originX=16,originY=31;
+  if(!revivalRenderLayers) {
+    const sprite=document.createElement('canvas'),mask=document.createElement('canvas');
+    sprite.width=mask.width=width*RESOLUTION;
+    sprite.height=mask.height=height*RESOLUTION;
+    revivalRenderLayers={sprite,mask,spriteCtx:sprite.getContext('2d'),maskCtx:mask.getContext('2d')};
+  }
+  const {sprite,mask,spriteCtx:s,maskCtx:m}=revivalRenderLayers;
+  s.setTransform(RESOLUTION,0,0,RESOLUTION,0,0);
+  s.globalCompositeOperation='source-over';
+  s.clearRect(0,0,width,height);
+  spriteStudent(s,originX,originY,who,phase,facing,1,0,strength,false);
+  // Create the opaque red silhouette from the sprite's alpha before tinting the body.
+  m.setTransform(RESOLUTION,0,0,RESOLUTION,0,0);
+  m.globalCompositeOperation='source-over';
+  m.clearRect(0,0,width,height);
+  m.imageSmoothingEnabled=false;
+  m.drawImage(sprite,0,0,width,height);
+  m.globalCompositeOperation='source-in';
+  m.fillStyle='#e1263a';m.fillRect(0,0,width,height);
+  m.globalCompositeOperation='source-over';
+  // Bright white interior, preserving a hint of the original face and uniform details.
+  s.globalCompositeOperation='source-atop';
+  s.fillStyle='rgba(255,255,255,.90)';s.fillRect(0,0,width,height);
+  s.globalCompositeOperation='source-over';
+  const left=x-originX,top=y-originY;
+  c.save();
+  c.imageSmoothingEnabled=false;
+  ellipse(c,x,y-12,17,22,'#ffffff28');
+  ellipse(c,x,y-12,13,18,'#ffffff46');
+  ellipse(c,x,y+2,7,2.6,'#17283e80');
+  for(const [dx,dy] of [[-3,0],[3,0],[0,-3],[0,3],[-2,-2],[2,-2],[-2,2],[2,2]]) {
+    c.drawImage(mask,left+dx,top+dy,width,height);
+  }
+  c.drawImage(sprite,left,top,width,height);
+  c.restore();
+}
 function drawChalk(c,bullet,x,y) {
   const tier=bullet.tier||0,critical=bullet.critical;
   const length=tier===2?9:tier===1?7:critical?6:4;
@@ -1686,13 +1743,16 @@ function render(t,blend=1) {
    if(enemy.boss||enemy.special)drawBossLane(enemy,enemy.x-ox,enemy.y-oy);
    drawEnemyPattern(enemy,ox,oy);
  }
- const entities=inView.concat([player]).sort((a,b)=>(a===player?camera.y:a.y)-(b===player?camera.y:b.y));
+ const revived=revivalBoostActive();
+ const entities=inView.concat(revived?[]:[player]).sort((a,b)=>(a===player?camera.y:a.y)-(b===player?camera.y:b.y));
+ if(revived)entities.push(player);
  for(const entity of entities) {
    if(entity===player) {
      const phase=previousWalk+(walk-previousWalk)*blend;
      const strength=previousStride+(stride-previousStride)*blend;
      drawPlayerEvolution(ctx,px,py,level,gameTick);
-     spriteStudent(ctx,px,py,character,phase,player.face,1,Math.min(.33,player.inv*.6),strength);
+     if(revived)drawRevivalStudent(ctx,px,py,character,phase,player.face,strength);
+     else spriteStudent(ctx,px,py,character,phase,player.face,1,Math.min(.33,player.inv*.6),strength);
      pixel(ctx,px-4,py-30,8,2,'#83bc68');
      pixel(ctx,px-2,py-28,4,1,'#83bc68');
    } else if(entity.jumpHeight>0){

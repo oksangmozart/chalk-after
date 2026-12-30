@@ -237,6 +237,10 @@ button{touch-action:manipulation}
   width:100%;height:48px;min-height:48px;padding:8px;font-size:16px;box-sizing:border-box;
 }
 .menu-card .menu-action span{margin-right:0}
+.menu-card #veteranStart{margin-top:8px;background:#a86414;border-color:#c4832c;color:#fff}
+.menu-card #legendStart{margin-top:8px;background:#6953a6;border-color:#9279cc;color:#fff}
+.menu-card #legendStart[aria-disabled="true"]{background:#d9d9e0;border-color:#b8b6c5;color:#545162;cursor:pointer}
+#legendCount{font-size:.72em;font-weight:700;white-space:nowrap}
 .menu-card #install{margin-top:8px}
 .menu-card #install:disabled{opacity:.75;cursor:default}
 .menu-overlay footer #menuCredit{font-size:11px;font-weight:750;margin-bottom:3px;line-height:1.35}

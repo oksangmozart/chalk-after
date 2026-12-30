@@ -1,5 +1,5 @@
 'use strict';
-const VERSION='1.22.10';
+const VERSION='1.26.5';
 const CACHE_PREFIX='after-school-app:'+self.registration.scope+':';
 const CACHE=CACHE_PREFIX+VERSION;
 const SHELL=['./','./index.html','./style.css','./game.js','./buildings.js','./chemistry.js','./monsters.js','./pwa.js','./manifest.webmanifest','./assets/icon-180.png','./assets/icon-192.png','./assets/icon-512.png','./assets/icon-maskable.png'];

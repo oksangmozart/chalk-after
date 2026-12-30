@@ -265,16 +265,28 @@ function moveEntity(entity,dx,dy,radius) {
   // Sweep in short steps so upgraded speed can't tunnel through walls.
   const steps = Math.max(1,Math.ceil(Math.max(Math.abs(dx),Math.abs(dy))/7));
   const sx = dx/steps, sy = dy/steps;
+  let hitBuilding=false;
   for (let step=0;step<steps;step++) {
     if (!blocked(entity.x+sx,entity.y,radius)) entity.x += sx;
+    else if(Math.abs(sx)>1e-9)hitBuilding=true;
     if (!blocked(entity.x,entity.y+sy,radius)) entity.y += sy;
+    else if(Math.abs(sy)>1e-9)hitBuilding=true;
   }
+  return hitBuilding;
 }
-function spriteStudent(c,x,y,who,phase=0,facing=1,scale=1,flash=0,stride=0,drawShadow=true){
+const LEGEND_STUDENT_GOLD=Object.freeze({
+ '#303d57':'#a96219','#151e32':'#633814','#493653':'#824612','#283c5c':'#824612',
+ '#936784':'#e8a534','#52739a':'#e8a534','#c38da0':'#ffe286','#7a99b7':'#ffe286',
+ '#704e74':'#b9781b','#3c547a':'#b9781b','#e1e2d4':'#fff1ba','#a24565':'#ad6a16',
+ '#315b7d':'#ad6a16','#233249':'#805015','#59445e':'#a9691c',
+ '#252736':'#744616','#303649':'#b67724','#2c293d':'#955e1b','#30364a':'#b67724'
+});
+function spriteStudent(c,x,y,who,phase=0,facing=1,scale=1,flash=0,stride=0,drawShadow=true,gold=false){
  c.save();c.translate(x,y);c.scale(scale,scale);
- const P=(x,y,w,h,col)=>pixel(c,x,y,w,h,col), girl=who==='girl';
+ const P=(x,y,w,h,col)=>pixel(c,x,y,w,h,tint(col)), girl=who==='girl';
+ const tint=color=>gold?(LEGEND_STUDENT_GOLD[color]||color):color;
  const step=Math.sin(phase)*1.45*stride;
- const limb=(x,y,w,h,color)=>{c.fillStyle=color;c.fillRect(x,y,w,h);};
+ const limb=(x,y,w,h,color)=>{c.fillStyle=tint(color);c.fillRect(x,y,w,h);};
  if(drawShadow)ellipse(c,0,2,7,2.6,'#17283e80');
  // shoes and legs, backpack, uniform jacket.
  limb(-5,-5+step,4,6,'#303d57');limb(1,-5-step,4,6,'#303d57');limb(-5,0+step,4,2,'#151e32');limb(1,0-step,4,2,'#151e32');
@@ -336,14 +348,57 @@ window.addEventListener('resize',resize,{passive:true});
 if(typeof ResizeObserver==='function'){new ResizeObserver(()=>{const b=canvas.getBoundingClientRect();if(b.width!==cssW||b.height!==cssH)resize();}).observe(canvas);}
 if(window.visualViewport)window.visualViewport.addEventListener('resize',()=>{const b=canvas.getBoundingClientRect();if(b.width!==cssW||b.height!==cssH)resize();},{passive:true});
 let mode='menu',character=safeLoad('after-school-character','boy');if(!['boy','girl'].includes(character))character='boy';
-let record=safeLoad('after-school-record',{time:0,kills:0});if(!record||typeof record!=='object')record={time:0,kills:0};
-function updateRecords(){$('bestTime').textContent=fmt(Number(record.time)||0);$('bestKills').textContent=String(Number(record.kills)||0);}
+const WAVE_SECONDS=25, BOSS_WAVE_INTERVAL=3, SPECIAL_WAVE_INTERVAL=5, BOSS_END_WAVE=16;
+const VETERAN_UNLOCK_WAVE=10,VETERAN_START_WAVE=8,VETERAN_START_LEVEL=14;
+const VETERAN_UPGRADES=Object.freeze({damage:5,fireRate:6,multi:2});
+const LEGEND_UNLOCK_WAVE=25,LEGEND_CHARGE_WAVE=15,LEGEND_CHARGE_MAX=3;
+const LEGEND_SECONDS=60,LEGEND_FINISH_SECONDS=1.2,LEGEND_MAX_ENEMIES=260,LEGEND_INITIAL_ENEMIES=180;
+const LEGEND_SPAWN_RATE=96,LEGEND_SPECIAL_INTERVAL=10,LEGEND_SPEED_RAMP_SECONDS=180;
+const LEGEND_FIRE_RATE=5,LEGEND_CHALK_COUNT=30,LEGEND_SPECIAL_CHALK_HITS=100;
+let record=safeLoad('after-school-record',{time:0,kills:0});if(!record||typeof record!=='object'||Array.isArray(record))record={time:0,kills:0};
+// Earlier normal-start builds stored the best elapsed survival time, sufficient
+// to establish that a player already reached wave 10.
+if(record.veteranUnlocked!==true&&Number(record.time)>=(VETERAN_UNLOCK_WAVE-1)*WAVE_SECONDS){
+  record.veteranUnlocked=true;safeSave('after-school-record',record);
+}
+function legendCharges(){return clamp(Math.floor(Number(record.legendCharges)||0),0,LEGEND_CHARGE_MAX);}
+function updateRecords(){
+  const n=legendCharges(),unlocked=record.legendUnlocked===true,ready=unlocked&&n>=LEGEND_CHARGE_MAX;
+  $('legendStart').hidden=!unlocked;
+  $('legendStart').setAttribute('aria-disabled',String(!ready));
+  $('legendCount').textContent=n+'/'+LEGEND_CHARGE_MAX;
+  $('legendStart').setAttribute('aria-label','레전드 모드 '+n+'/'+LEGEND_CHARGE_MAX+'회 충전'+(ready?' · 시작 가능':' · 충전 방법 안내'));
+  $('bestTime').textContent=fmt(Number(record.time)||0);
+  $('bestKills').textContent=String(Number(record.kills)||0);
+  $('veteranStart').hidden=record.veteranUnlocked!==true;
+}
+function unlockVeteranIfEligible(){
+  if(record.veteranUnlocked===true||wave+1<VETERAN_UNLOCK_WAVE)return;
+  record.veteranUnlocked=true;
+  safeSave('after-school-record',record);
+  updateRecords();
+}
+function updateLegendProgress(){
+  if(legendMode)return;
+  let changed=false;
+  if(!cowardMode&&!legendRunCounted&&wave+1>=LEGEND_CHARGE_WAVE){
+    legendRunCounted=true;
+    const n=legendCharges();
+    if(n<LEGEND_CHARGE_MAX){record.legendCharges=n+1;changed=true;}
+  }
+  if(record.legendUnlocked!==true&&wave+1>=LEGEND_UNLOCK_WAVE){
+    record.legendUnlocked=true;changed=true;
+    announce('레전드 모드 해금!');
+  }
+  if(changed){safeSave('after-school-record',record);updateRecords();}
+}
 function selectCharacter(who){character=who;safeSave('after-school-character',who);document.querySelectorAll('.character').forEach(b=>{const on=b.dataset.character===who;b.classList.toggle('chosen',on);b.setAttribute('aria-pressed',String(on));});}
 document.querySelectorAll('.character').forEach(btn=>btn.addEventListener('click',()=>selectCharacter(btn.dataset.character)));
 selectCharacter(character);updateRecords();
 let player, enemies=[], bullets=[], gems=[], effects=[];
 // Apply one non-compounding multiplier to the original full XP threshold.
-let cowardMode=false;
+let cowardMode=false,veteranMode=false,legendMode=false,legendRunCounted=false;
+let legendFinishElapsed=0,legendSpawnSector=0,legendSpecialAt=5;
 function experienceNeeded(currentLevel){
   const L=Math.max(1,currentLevel);
   const anchors=[[1,8],[10,132],[15,324]];
@@ -355,8 +410,9 @@ function experienceNeeded(currentLevel){
   return Math.round(base)*(cowardMode ? 0.8 : 1);
 }
 function quizzesNeeded(targetLevel){return targetLevel%2===0?0:1;}
-let time=0, kills=0, level=1, xp=0, xpNeed=experienceNeeded(1);
-const WAVE_SECONDS=25, BOSS_WAVE_INTERVAL=3, SPECIAL_WAVE_INTERVAL=5, BOSS_END_WAVE=16;
+let time=0,runStartTime=0,kills=0,level=1,xp=0,xpNeed=experienceNeeded(1);
+function survivalTime(){return Math.max(0,time-runStartTime);}
+
 // Only ordinary pursuit speed is reduced; preserve the former boss-dash calculation.
 const MONSTER_WALK_SPEED_MULTIPLIER=2/3;
 const PRIORITY_WALK_SPEED_MULTIPLIER=.8;
@@ -366,17 +422,21 @@ function monsterWalkingSpeed(baseSpeed,profile,priority=false) {
 }
 // Scale ordinary monster arrivals only, without changing scheduled bosses/specials.
 const MONSTER_SPAWN_RATE_MULTIPLIER=.85;
-const SPECIAL_WARNING=.3, SPECIAL_FALL=.10, SPECIAL_RADIUS=22;
+const SPECIAL_WARNING=.3, SPECIAL_FALL=.10, SPECIAL_RADIUS=22,SPECIAL_LANDING_MULTIPLIER=2.5;
 const BASE_COMBAT=Object.freeze({speed:BASE_MOVEMENT_SPEED,damage:6,fireRate:1/.54,range:80,boltSpeed:205});
 // Apply once to actual damage at every level; keep the original growth and
 // difficulty calculation, avoiding accumulated rounding or enemy scaling.
 const PLAYER_ATTACK_MULTIPLIER=1.32;
 const MAX_ENEMIES=150, MAX_RANGE=200;
+function enemyLimit(){return legendMode?LEGEND_MAX_ENEMIES:MAX_ENEMIES;}
 // Keep the existing difficulty curve for identical absolute player builds,
 // even when the player's starting stats are changed.
 const DIFFICULTY_RANGE_REFERENCE=180, DIFFICULTY_DAMAGE_REFERENCE=9;
 let spawnClock=0,shotClock=0,nextBossWave=BOSS_WAVE_INTERVAL,wave=0;
 let nextSpecialWave=SPECIAL_WAVE_INTERVAL,specialDrops=[];
+const CLEAR_WAVE_START=16,CLEAR_DELAY=10,CLEAR_LEVEL_START=20;
+let waveStartedAt=null,waveSpawned=0,waveRequired=0,waveClearAt=null,waveRetryAt=0,waveNearSpawned=false;
+let waveLevelCredits=0,levelUpSource=null;
 const BOMB_RADIUS=172;
 const FIELD_ITEM_LIMIT=3;
 const REVIVAL_SECONDS=2, REVIVAL_ATTACK_MULTIPLIER=3;
@@ -385,6 +445,8 @@ const PATTERN=Object.freeze({jumpWarning:.95,jumpFlight:.55,jumpRadius:35,radial
   projectileCount:8,projectileSpeed:216,projectileRange:174,projectileRadius:3.5,
   comboWave:15,comboRadialWarning:.3});
 const CHAIN_DASH=Object.freeze({minLegs:3,maxLegs:5,distance:100});
+const WALL_STUCK_SECONDS=1,WALL_STUCK_EPSILON=1e-6;
+const SPECIAL_SEQUENCE=Object.freeze({startWave:18,startChance:.5,step:.1,maxChance:.9,maxPatterns:5,radialChance:.3});
 // Each priority enemy owns its unified attack cooldown independently.
 const PRIORITY_ATTACK=Object.freeze({firstMin:2.16,firstMax:3.84,cooldownMin:3,cooldownMax:4.5,
   reach:150,near:20,far:145,retry:.15});
@@ -404,9 +466,12 @@ function reset() {
   player = newPlayer();
   enemies=[]; bullets=[]; gems=[]; effects=[]; pickups=[];
   enemyProjectiles=[];
-  time=0; kills=0; level=1; xp=0; xpNeed=experienceNeeded(1);
+  time=0;runStartTime=0;kills=0;level=1;xp=0;xpNeed=experienceNeeded(1);
   spawnClock=.2; shotClock=0; itemClock=12; wave=0; nextBossWave=BOSS_WAVE_INTERVAL;
   nextSpecialWave=SPECIAL_WAVE_INTERVAL;specialDrops=[];
+  waveStartedAt=null;waveSpawned=0;waveRequired=0;waveClearAt=null;waveRetryAt=0;waveNearSpawned=false;
+  waveLevelCredits=0;levelUpSource=null;
+  legendRunCounted=false;legendFinishElapsed=0;legendSpawnSector=0;legendSpecialAt=5;
   walk=0;stride=0;previousWalk=0;previousStride=0;lastHud=0;gameTick=0;announceUntil=0;growthUntil=0;
   $('growthNotice').hidden=true;
   updateHealthVignette();
@@ -420,7 +485,7 @@ function setMode(next) {
   clearInput();
   $('menu').hidden = next!=='menu' && next!=='info';
   $('menuCredit').hidden = next!=='menu';
-  $('hud').hidden = !['playing','paused','quiz','upgrade','result'].includes(next);
+  $('hud').hidden = !['playing','paused','quiz','upgrade','result','legendEnding'].includes(next);
   $('hud').inert = next !== 'playing';
   $('healthVignette').hidden = $('hud').hidden;
   $('menu').inert = next === 'info';
@@ -456,9 +521,76 @@ function playImpactHit(){
 }
 document.addEventListener('pointerup',unlockImpactAudio,{passive:true});
 
-function startGame(coward=false){unlockImpactAudio();cowardMode=coward;reset();setMode('playing');$('moveHint').hidden=false;updateHUD();announce('하굣길 미션 시작!');}
-function showMenu(){reset();setMode('menu');updateRecords();}
-$('start').addEventListener('click',()=>startGame(false));$('cowardStart').addEventListener('click',()=>startGame(true));$('retry').addEventListener('click',()=>startGame(cowardMode));
+function initializeVeteranRun(){
+  // Apply exactly the regular 13 level-up growths and selected weapon upgrades.
+  for(const [key,count] of Object.entries(VETERAN_UPGRADES)){
+    const upgrade=upgrades.find(item=>item.key===key);
+    for(let i=0;i<count;i++){
+      applyLevelGrowth(false);
+      applyUpgrade(upgrade);
+      level++;
+      if(isRevivalRewardLevel(level))player.reviveKits++;
+    }
+  }
+  time=(VETERAN_START_WAVE-1)*WAVE_SECONDS;
+  runStartTime=time;
+  wave=VETERAN_START_WAVE-1;
+  // Skip all boss/special encounters before the starting wave.
+  nextBossWave=Math.ceil(VETERAN_START_WAVE/BOSS_WAVE_INTERVAL)*BOSS_WAVE_INTERVAL;
+  nextSpecialWave=Math.ceil(VETERAN_START_WAVE/SPECIAL_WAVE_INTERVAL)*SPECIAL_WAVE_INTERVAL;
+  xp=0;xpNeed=experienceNeeded(level);lastHud=time;
+}
+function startGame(coward=false,veteran=false){
+  if(veteran&&record.veteranUnlocked!==true)return;
+  unlockImpactAudio();
+  legendMode=false;veteranMode=veteran;cowardMode=veteran?false:coward;
+  reset();
+  if(veteranMode)initializeVeteranRun();
+  setMode('playing');
+  $('moveHint').hidden=veteranMode;
+  updateHUD();
+  announce(veteranMode?'고인물 시작 · '+VETERAN_START_WAVE+' 웨이브 / LV. '+VETERAN_START_LEVEL:'하굣길 미션 시작!');
+}
+function showMenu(){legendMode=false;reset();veteranMode=false;setMode('menu');updateRecords();}
+function showLegendHelp(){
+  showInfo('LEGEND','레전드 모드 충전',
+    '<p>일반 또는 고인물용 게임을 플레이하여 한 판에 15웨이브에 한 번 도달하면 횟수가 1회 충전됩니다.</p><p>3회 충전하면 레전드 모드를 1회 플레이할 수 있습니다.</p><div class="note">현재 '+legendCharges()+'/'+LEGEND_CHARGE_MAX+'회 · 겁쟁이 및 레전드 모드는 충전되지 않습니다.</div>');
+}
+function startLegend(){
+  if(mode!=='menu'||record.legendUnlocked!==true)return;
+  if(legendCharges()<LEGEND_CHARGE_MAX){showLegendHelp();return;}
+  record.legendCharges=legendCharges()-LEGEND_CHARGE_MAX;
+  safeSave('after-school-record',record);updateRecords();
+  playLegend();
+}
+function playLegend(activateAudio=true){
+  if(activateAudio)unlockImpactAudio();
+  cowardMode=false;veteranMode=false;legendMode=true;
+  reset();
+  player.hp=Infinity;player.maxHp=Infinity;player.damage=Infinity;
+  player.speed*=2;
+  player.fireRate=LEGEND_FIRE_RATE;player.multi=LEGEND_CHALK_COUNT;
+  const profile=difficultyAt(combatElapsed());
+  for(let i=0;i<LEGEND_INITIAL_ENEMIES;i++)spawnLegendMonster(profile,true);
+  setMode('playing');$('moveHint').hidden=true;updateHUD();
+  announce('레전드 모드 · '+(LEGEND_SECONDS/60)+'분 동안 무한 전투!');
+}
+function beginLegendEnding(){
+  if(mode!=='playing'||!legendMode)return;
+  time=LEGEND_SECONDS;legendFinishElapsed=0;
+  updateHUD();announce('레전드 모드 완료!');
+  setMode('legendEnding');
+}
+function advanceLegendEnding(dt){
+  if(mode!=='legendEnding')return;
+  legendFinishElapsed=Math.min(LEGEND_FINISH_SECONDS,legendFinishElapsed+dt);
+  if(legendFinishElapsed+1e-8>=LEGEND_FINISH_SECONDS)showMenu();
+}
+$('start').addEventListener('click',()=>startGame(false));
+$('cowardStart').addEventListener('click',()=>startGame(true));
+$('veteranStart').addEventListener('click',()=>startGame(false,true));
+$('legendStart').addEventListener('click',startLegend);
+$('retry').addEventListener('click',()=>startGame(cowardMode,veteranMode));
 $('pause').addEventListener('click',()=>{if(mode==='playing')setMode('paused');});$('resume').addEventListener('click',()=>setMode('playing'));$('quit').addEventListener('click',showMenu);$('home').addEventListener('click',showMenu);
 function showInfo(k,title,markup){$('infoKicker').textContent=k;$('infoTitle').textContent=title;$('infoBody').innerHTML=markup;setMode('info');}
 window.showGameInstallHelp=(singleFile=false)=>{
@@ -471,22 +603,24 @@ window.showGameInstallHelp=(singleFile=false)=>{
 };
 $('closeInfo').addEventListener('click',()=>setMode('menu'));
 function updateHUD() {
-  $('hpText').textContent=Math.ceil(player.hp)+' / '+player.maxHp;
-  $('hpBar').style.width=clamp(player.hp/player.maxHp*100,0,100)+'%';
+  $('hpText').textContent=legendMode?'∞ / ∞':Math.ceil(player.hp)+' / '+player.maxHp;
+  $('hpBar').style.width=legendMode?'100%':clamp(player.hp/player.maxHp*100,0,100)+'%';
   updateHealthVignette();
   updateFieldInventoryHUD();
-  $('timer').textContent=fmt(time);
+  $('timerLabel').textContent=legendMode?'남은 시간':'생존 시간';
+  $('timer').textContent=fmt(legendMode?Math.max(0,Math.ceil(LEGEND_SECONDS-time-1e-8)):survivalTime());
   $('kills').textContent=kills;
+  $('levelRow').hidden=legendMode;
   $('level').textContent='LV. '+level;
   const revive=$('reviveInfo');
   revive.textContent='♥'.repeat(player.reviveKits);
   revive.hidden=player.reviveKits===0;
   revive.setAttribute('aria-label','부활 '+player.reviveKits+'회');
   $('xpBar').style.width=clamp(xp/xpNeed*100,0,100)+'%';
-  $('wave').textContent=wave+1+' 웨이브';
+  $('wave').textContent=wave+1+' 웨이브'+(waveStartedAt===null?'':waveClearAt!==null?' · '+Math.max(0,Math.ceil(waveClearAt-time))+'초':' · 특수 '+remainingSpecials()+'마리');
 }
 function updateHealthVignette() {
-  const missing=1-clamp(player.hp/player.maxHp,0,1);
+  const missing=legendMode?0:1-clamp(player.hp/player.maxHp,0,1);
   const edge=$('healthVignette');
   // Gradients are restricted to the edges; the centre is fully transparent.
   edge.style.opacity=(.52*Math.pow(missing,1.35)).toFixed(3);
@@ -498,14 +632,15 @@ function announce(message) {
   announceUntil=time+3;
 }
 function endGame() {
+  if(legendMode){beginLegendEnding();return;}
   if (mode==='result') return;
-  record.time=Math.max(Number(record.time)||0,time);
+  record.time=Math.max(Number(record.time)||0,survivalTime());
   record.kills=Math.max(Number(record.kills)||0,kills);
   safeSave('after-school-record',record);
   $('resultKicker').textContent='게임 종료';
   $('resultTitle').textContent='하굣길 기록';
   $('resultMessage').textContent='몬스터 한 마리를 처치할 때마다 1점이 쌓입니다.';
-  $('resultTime').textContent=fmt(time);
+  $('resultTime').textContent=fmt(survivalTime());
   $('resultKills').textContent=kills;
   $('resultLevel').textContent=level;
   updateHUD();
@@ -659,12 +794,12 @@ function answerQuestion(answer) {
   if(quizWrong>=QUIZ_WRONG_LIMIT) {
     // A failed attempt consumes only its required XP. No level, healing,
     // automatic growth or selected upgrade is granted; excess XP is retained.
-    xp=Math.max(0,xp-xpNeed);
+    if(levelUpSource!=='wave')xp=Math.max(0,xp-xpNeed);
     $('growthNotice').hidden=true;
     growthUntil=0;
     updateHUD();
     $('quizLevel').textContent='레벨 '+(level+1)+' 도전 실패 · 오답 '+quizWrong+'/'+QUIZ_WRONG_LIMIT;
-    $('quizFeedback').textContent=feedback+' 오답 2회로 레벨업 기회가 사라졌습니다. 필요 경험치 '+xpNeed+'를 소모했으며 능력은 강화되지 않습니다.';
+    $('quizFeedback').textContent=feedback+' 오답 2회로 레벨업 기회가 사라졌습니다. '+(levelUpSource==='wave'?'웨이브 보상 기회를 소모했으며 경험치는 유지됩니다.':'필요 경험치 '+xpNeed+'를 소모했습니다.')+' 능력은 강화되지 않습니다.';
     $('quizNext').textContent='게임 계속하기';
   } else {
     $('quizFeedback').textContent=feedback+' 한 번 더 틀리면 레벨업 기회가 사라집니다. 다른 문제에 도전하세요.';
@@ -683,7 +818,7 @@ $('quizNext').addEventListener('click',()=>{
   if(mode!=='quiz'||!questionAnswered)return;
   if(quizWrong>=QUIZ_WRONG_LIMIT) {
     quizCorrect=0;quizWrong=0;quizRequired=0;roundCompleted.clear();
-    activeQuestion=null;questionAnswered=false;
+    activeQuestion=null;questionAnswered=false;levelUpSource=null;
     setMode('playing');
     updateHUD();
   } else {
@@ -691,12 +826,16 @@ $('quizNext').addEventListener('click',()=>{
   }
 });
 
-function applyLevelGrowth() {
+function isRevivalRewardLevel(targetLevel){
+  return targetLevel>=FIRST_REVIVAL_LEVEL&&(targetLevel-FIRST_REVIVAL_LEVEL)%REVIVAL_LEVEL_INTERVAL===0;
+}
+function applyLevelGrowth(animate=true) {
   for (const [stat,value] of Object.entries(LEVEL_GROWTH)) {
     player[stat]=stat==='range'?Math.min(MAX_RANGE,player[stat]+value):player[stat]+value;
     if(stat==='damage')player.damage=Number(player.damage.toFixed(2));
   }
-  heal(Math.ceil(player.maxHp*.16));
+  heal(Math.max(0,95-player.hp));
+  if(!animate)return;
   for (let i=0;i<12;i++) {
     const angle=i*TAU/12;
     effects.push({x:player.x,y:player.y-9,vx:Math.cos(angle)*52,vy:Math.sin(angle)*52,
@@ -742,9 +881,10 @@ function showUpgrades() {
       const line=upgradeLine(upgrade);
       applyLevelGrowth();
       applyUpgrade(upgrade);
-      xp = Math.max(0,xp-xpNeed);
+      if(levelUpSource!=='wave')xp=Math.max(0,xp-xpNeed);
+      levelUpSource=null;
       level++;
-      if(level>=FIRST_REVIVAL_LEVEL&&(level-FIRST_REVIVAL_LEVEL)%REVIVAL_LEVEL_INTERVAL===0){player.reviveKits++;announce('부활 키트 +1');}
+      if(isRevivalRewardLevel(level)){player.reviveKits++;announce('부활 키트 +1');}
       for(const bullet of bullets) bullet.tier=chalkTier(level);
       xpNeed = experienceNeeded(level);
       quizCorrect=0;quizWrong=0;quizRequired=0;roundCompleted.clear();
@@ -759,7 +899,10 @@ function showUpgrades() {
 }
 
 function levelUp() {
-  if (mode === 'playing' && xp >= xpNeed) {
+  if(legendMode)return;
+  if (mode === 'playing' && (waveLevelCredits>0||xp>=xpNeed)) {
+    levelUpSource=waveLevelCredits>0?'wave':'xp';
+    if(levelUpSource==='wave')waveLevelCredits--;
     quizCorrect=0;quizWrong=0;roundCompleted.clear();
     quizRequired=quizzesNeeded(level+1);
     if(quizRequired===0) {
@@ -781,15 +924,18 @@ let itemClock = 12;
 function updateFieldInventoryHUD() {
   for(let kind=0;kind<ITEMS.length;kind++){
     const n=player.fieldItems[kind],button=$('fieldItem'+kind);
-    $('fieldItemCount'+kind).textContent=n+'/'+FIELD_ITEM_LIMIT;
-    button.disabled=n===0;
-    button.setAttribute('aria-label',ITEMS[kind].label+' '+n+'개 보관, 터치하여 사용');
+    const unlimited=legendMode&&ITEMS[kind].id==='bomb';
+    $('fieldItemCount'+kind).textContent=unlimited?'∞':n+'/'+FIELD_ITEM_LIMIT;
+    button.disabled=!unlimited&&n===0;
+    button.setAttribute('aria-label',ITEMS[kind].label+(unlimited?' 무제한, 터치하여 사용':' '+n+'개 보관, 터치하여 사용'));
   }
 }
 function useFieldItem(kind) {
-  if(mode!=='playing'||!Number.isInteger(kind)||!ITEMS[kind]||player.fieldItems[kind]<=0)return false;
+  if(mode!=='playing'||!Number.isInteger(kind)||!ITEMS[kind])return false;
+  const unlimited=legendMode&&ITEMS[kind].id==='bomb';
+  if(!unlimited&&player.fieldItems[kind]<=0)return false;
   if(kind===0&&player.hp>=player.maxHp){announce('체력이 가득 찼습니다');return false;}
-  player.fieldItems[kind]--;
+  if(!unlimited)player.fieldItems[kind]--;
   ITEMS[kind].apply();
   announce(ITEMS[kind].label+' 사용');
   updateHUD();
@@ -826,7 +972,7 @@ function heal(amount) {
 }
 function grantGem(gem) {
   if (gem.dead) return;
-  xp += gem.value*(1+player.xpBonus);
+  if(!legendMode)xp += gem.value*(1+player.xpBonus);
   gem.dead = true;
 }
 function gatherAllGems() {
@@ -842,7 +988,7 @@ function bombDamageFraction(waveNumber) {
   return 1.5*(tier<=6?.20+.05*tier:.50+.15*(1-Math.pow(2/3,tier-6)));
 }
 function detonateBomb() {
-  const x=player.x,y=player.y,fraction=bombDamageFraction(waveNumberAt(time));
+  const x=player.x,y=player.y,fraction=bombDamageFraction(waveNumberAt(combatElapsed()));
   for(const enemy of enemies) {
     if(!enemy.dead&&Math.hypot(enemy.x-x,enemy.y-y)<=BOMB_RADIUS+enemy.r) {
       hurtEnemy(enemy,enemy.maxHp*fraction);
@@ -957,6 +1103,10 @@ function drawItem(item,x,y) {
 // upgrades still meaningfully improve the player's relative strength.
 // Permanent player upgrades retain the original difficulty calculation.
 function difficultyAt(elapsed,p=player) {
+  // Legend damage is literally infinite, but enemy motion and HP must remain finite.
+  if(legendMode)return {stage:Math.floor(time/WAVE_SECONDS),power:0,mobility:0,
+    hpMultiplier:1,bossHpMultiplier:1,speedMultiplier:1.60+.20*clamp(time/LEGEND_SPEED_RAMP_SECONDS,0,1),
+    damageMultiplier:1,spawnRate:LEGEND_SPAWN_RATE};
   const stage=Math.max(0,Math.floor((elapsed+1e-8)/WAVE_SECONDS));
   const direct=(p.damage/DIFFICULTY_DAMAGE_REFERENCE)*(p.fireRate/BASE_COMBAT.fireRate)*p.multi*
     (1+p.critical/3)*(1+.40*p.pierce)*
@@ -980,58 +1130,65 @@ function difficultyAt(elapsed,p=player) {
     spawnRate:(elapsed>=180?1.3:1)*lateSpawn*spawnBoost*(.90+.13*growth+.008*growth*growth)*(1+.10*Math.min(power,12)+.04*mobility)*MONSTER_SPAWN_RATE_MULTIPLIER
   };
 }
+// After wave 15, difficulty follows the actual wave, not the survival timer.
+function combatElapsed() {
+  return legendMode?(LEGEND_UNLOCK_WAVE-1)*WAVE_SECONDS+time:waveStartedAt===null?time:wave*WAVE_SECONDS+clamp(time-waveStartedAt,0,WAVE_SECONDS-.001);
+}
 function waveNumberAt(elapsed) {return Math.max(1,Math.floor((elapsed+1e-8)/WAVE_SECONDS)+1);}
 function waveHealthFactor(waveNumber) {return waveNumber>=15?3:waveNumber>=10?2.3:waveNumber>=5?2:1;}
+const LATE_HEALTH_WAVE=25;
 const SPECIAL_HP_REDUCE_WAVE=10, SPECIAL_HP_SPAWN_FACTOR=.8;
-function scaledEnemyMaxHp(originalHp,waveNumber,spawnHpFactor=1) {
-  // Multiply the exact former integer max HP once, then round to an integer.
-  return Math.round(Math.round(originalHp*waveHealthFactor(waveNumber))*spawnHpFactor);
+function scaledEnemyMaxHp(originalHp,waveNumber,spawnHpFactor=1,boss=false,special=false) {
+  const baseline=Math.round(Math.round(originalHp*waveHealthFactor(waveNumber))*spawnHpFactor);
+  if(legendMode&&special)return LEGEND_SPECIAL_CHALK_HITS;
+  if(legendMode||boss||waveNumber<LATE_HEALTH_WAVE)return baseline;
+  return Math.round(baseline*(special?1.5:1.2));
 }
 function enemyStats(base,elapsed,boss,profile=difficultyAt(elapsed)) {
   const originalHp=Math.round(base.hp*(boss?profile.bossHpMultiplier*0.5:profile.hpMultiplier)*(cowardMode?.5:1));
   const spawnWave=waveNumberAt(elapsed);
   const spawnHpFactor=base.special&&spawnWave>=SPECIAL_HP_REDUCE_WAVE?SPECIAL_HP_SPAWN_FACTOR:1;
   return {
-    hp:scaledEnemyMaxHp(originalHp,spawnWave,spawnHpFactor),
+    hp:scaledEnemyMaxHp(originalHp,spawnWave,spawnHpFactor,boss&&!base.special,!!base.special),
     originalHp,spawnHpFactor,
     speed:monsterWalkingSpeed(base.speed,profile,boss),
     damage:base.damage*profile.damageMultiplier
   };
 }
-function createEnemy(type,x,y,profile=difficultyAt(time),forceSpecial=false) {
+function createEnemy(type,x,y,profile=difficultyAt(combatElapsed()),forceSpecial=false) {
   const species=MONSTERS[type];
   const special=forceSpecial||!!species.special;
   const boss=!special&&!!species.boss;
   // A variant changes appearance only. All special monsters keep the existing
   // exam monster's HP, attack, movement, collision size, reward and patterns.
   const base=special?MONSTERS[SPECIAL_TYPE]:species;
-  const {hp,originalHp,spawnHpFactor,speed,damage}=enemyStats(base,time,boss||special,profile);
+  const {hp,originalHp,spawnHpFactor,speed,damage}=enemyStats(base,combatElapsed(),boss||special,profile);
   return {type,x,y,hp,maxHp:hp,speed,baseSpeed:base.speed,damage,r:base.r,xp:base.xp,
     boss,special,phase:rand(0,TAU),flash:0,turn:Math.random()<.5?1:-1,steer:0,style:base.style,
     facing:1,dashState:'walk',dashTimer:0,originalHp,spawnHpFactor,
     ...(special?{name:specialMonsterName(type)}:{}),
-    ...(boss||special?{patternCooldown:rand(PRIORITY_ATTACK.firstMin,PRIORITY_ATTACK.firstMax)}:{})};
+    ...(boss||special?{patternCooldown:rand(PRIORITY_ATTACK.firstMin,PRIORITY_ATTACK.firstMax),wallStuckTime:0,wallJumpRetryAt:0}:{})};
 }
 function applyWaveHealth(enemy,waveNumber) {
   if(enemy.dead||enemy.originalHp===undefined)return;
-  const nextMax=scaledEnemyMaxHp(enemy.originalHp,waveNumber,enemy.spawnHpFactor??1);
+  const nextMax=scaledEnemyMaxHp(enemy.originalHp,waveNumber,enemy.spawnHpFactor??1,enemy.boss,enemy.special);
   if(nextMax===enemy.maxHp)return;
   // Preserve the existing fraction of health, not the raw loss or a full heal.
   enemy.hp=enemy.hp/enemy.maxHp*nextMax;
   enemy.maxHp=nextMax;
 }
 function hasSpecial() {return enemies.some(e=>e.special&&!e.dead);}
-function reservePrioritySlot(limit=MAX_ENEMIES){
+function reservePrioritySlot(limit=enemyLimit()){
   if(enemies.length<limit)return true;
   const index=enemies.findIndex(e=>e.dead||(!e.boss&&!e.special));
   if(index<0)return false;
   enemies.splice(index,1);
   return enemies.length<limit;
 }
-function spawn(type,boss=false,near=false,profile=difficultyAt(time)) {
+function spawn(type,boss=false,near=false,profile=difficultyAt(combatElapsed())) {
   if(MONSTERS[type]?.special)return false; // only the scheduled fall creates special enemies
-  if((boss||MONSTERS[type]?.boss)&&waveNumberAt(time)>=BOSS_END_WAVE)return false;
-  const limit=MAX_ENEMIES-specialDrops.length;
+  if((boss||MONSTERS[type]?.boss)&&waveNumberAt(combatElapsed())>=BOSS_END_WAVE)return false;
+  const limit=enemyLimit()-specialDrops.length;
   if (enemies.length>=limit && !boss) return false;
   // Preserve a slot for the special even in a pathological all-boss field.
   if (boss&&!specialDrops.length&&!hasSpecial()&&enemies.filter(e=>e.boss&&!e.dead).length>=MAX_ENEMIES-1)return false;
@@ -1049,16 +1206,67 @@ function spawn(type,boss=false,near=false,profile=difficultyAt(time)) {
 }
 const ordinaryTypes=MONSTERS.map((species,index)=>({species,index})).filter(({species})=>!species.boss&&!species.special);
 function randomType() {
-  const available=ordinaryTypes.filter(({species})=>species.start<=time);
+  const available=ordinaryTypes.filter(({species})=>species.start<=combatElapsed());
   return available[Math.floor(Math.random()*available.length)].index;
 }
 
 // Warning positions are locked once revealed. Later specials are queued, with
 // independent time/angle and a farther position relative to the player at reveal.
+// Cycle twelve directions; stagger the spawn radius within the visible
+// perimeter and slightly outside it, refilling immediately as kills free slots.
+function spawnLegendMonster(profile,initial=false){
+  if(enemies.length>=enemyLimit()-specialDrops.length)return false;
+  const sector=legendSpawnSector++%12;
+  for(let attempt=0;attempt<16;attempt++){
+    const angle=(sector+Math.random())*TAU/12,dx=Math.cos(angle),dy=Math.sin(angle);
+    const edge=Math.min(W/2/Math.max(.001,Math.abs(dx)),H/2/Math.max(.001,Math.abs(dy)));
+    const radius=initial?rand(38,Math.max(48,edge*.98)):rand(Math.max(48,edge*.78),Math.max(58,edge*1.12));
+    const x=player.x+dx*radius,y=player.y+dy*radius;
+    const type=ordinaryTypes[Math.floor(Math.random()*ordinaryTypes.length)].index,base=MONSTERS[type];
+    if(blocked(x,y,base.r*.72))continue;
+    enemies.push(createEnemy(type,x,y,profile));
+    return true;
+  }
+  return false;
+}
+function updateLegendSpawns(dt,profile){
+  if(time+1e-8>=legendSpecialAt){
+    scheduleSpecialDrop(true);
+    legendSpecialAt+=LEGEND_SPECIAL_INTERVAL;
+  }
+  // Recycle ordinary monsters left far behind as the player travels.
+  enemies=enemies.filter(e=>!e.dead&&(e.special||e.boss||
+    (Math.abs(e.x-player.x)<W/2+110&&Math.abs(e.y-player.y)<H/2+110)));
+  spawnClock-=dt;
+  if(spawnClock<=0){
+    const due=1+Math.floor(-spawnClock*LEGEND_SPAWN_RATE);
+    for(let i=0;i<Math.min(due,Math.max(0,enemyLimit()-enemies.length-specialDrops.length));i++)spawnLegendMonster(profile);
+    spawnClock+=due/LEGEND_SPAWN_RATE;
+  }
+}
+function separateLegendCrowd(){
+  // A local grid avoids quadratic separation across the dense horde.
+  const cellSize=24,grid=new Map();
+  for(const a of enemies){
+    if(a.dead||a.boss||a.special)continue;
+    const cx=Math.floor(a.x/cellSize),cy=Math.floor(a.y/cellSize);
+    for(let y=cy-1;y<=cy+1;y++)for(let x=cx-1;x<=cx+1;x++){
+      for(const b of grid.get(x+','+y)||[]){
+        const dx=a.x-b.x,dy=a.y-b.y,d2=dx*dx+dy*dy,min=(a.r+b.r)*.64;
+        if(d2>.0001&&d2<min*min){
+          const d=Math.sqrt(d2),f=(min-d)*.075/d;
+          moveEntity(a,dx*f,dy*f,a.r*.72);moveEntity(b,-dx*f,-dy*f,b.r*.72);
+        }
+      }
+    }
+    const key=cx+','+cy;if(!grid.has(key))grid.set(key,[]);grid.get(key).push(a);
+  }
+}
 function findSpecialLanding(near) {
   const phase=rand(0,TAU),radius=MONSTERS[SPECIAL_TYPE].r*.72;
   const distances=near?[26,32,38,46,58,72,88]:[rand(92,124),rand(125,157),rand(158,190),205];
-  for(const distance of distances) {
+  for(const baseDistance of distances) {
+    const distance=baseDistance*SPECIAL_LANDING_MULTIPLIER;
     for(let i=0;i<24;i++) {
       const angle=phase+i*TAU/24;
       const x=player.x+Math.cos(angle)*distance,y=player.y+Math.sin(angle)*distance;
@@ -1076,23 +1284,56 @@ function revealSpecialDrop(drop) {
   announce(specialMonsterName(drop.type)+' 낙하!');
   return true;
 }
-function scheduleSpecialDrop(near=true,delay=0){
-  if(wave+1<16&&(specialDrops.length||hasSpecial()))return false;
-  if(!reservePrioritySlot(MAX_ENEMIES-specialDrops.length))return false;
+function scheduleSpecialDrop(near=true,delay=0,clearWave=null){
+  if(!legendMode&&wave+1<16&&(specialDrops.length||hasSpecial()))return false;
+  if(!reservePrioritySlot(enemyLimit()-specialDrops.length))return false;
   // Pick once, at scheduling; the announced, falling and landed types match.
   const type=SPECIAL_VARIANT_TYPES[Math.floor(Math.random()*SPECIAL_VARIANT_TYPES.length)];
-  const drop={type,near,warnAt:time+delay,retry:0};
+  const drop={type,near,warnAt:time+delay,retry:0,clearWave};
   if(delay<=0&&!revealSpecialDrop(drop))drop.warnAt=time+.35;
   specialDrops.push(drop);
   return true;
 }
-function scheduleSpecialGroup(count) {
+function scheduleSpecialGroup(count,clearWave=null,nearFirst=true) {
   let delay=0;
-  scheduleSpecialDrop(true,0);
-  for(let i=1;i<count;i++){
-    delay+=rand(1.25,2.45);
-    scheduleSpecialDrop(false,delay);
+  for(let i=0;i<count;i++){
+    if(i>0||!nearFirst)delay+=rand(1.25,2.45);
+    scheduleSpecialDrop(i===0&&nearFirst,delay,clearWave);
   }
+}
+function specialCountForWave(number) {
+  return number>=41?5:number>=31?3:number>=20?2:1;
+}
+function remainingSpecials() {
+  return Math.max(0,waveRequired-waveSpawned)+enemies.filter(e=>e.special&&!e.dead).length+
+    specialDrops.filter(d=>d.clearWave!==wave+1).length;
+}
+function enterClearWave(index) {
+  const previousWave=wave+1;
+  wave=index;waveStartedAt=time;waveRequired=specialCountForWave(wave+1);
+  const crossesLateHealth=(previousWave<LATE_HEALTH_WAVE)!==(wave+1<LATE_HEALTH_WAVE);
+  if(crossesLateHealth||waveHealthFactor(previousWave)!==waveHealthFactor(wave+1)){
+    for(const enemy of enemies)applyWaveHealth(enemy,wave+1);
+  }
+  waveSpawned=0;waveClearAt=null;waveRetryAt=time+1;waveNearSpawned=false;
+  nextSpecialWave=Infinity;nextBossWave=Infinity;
+  announce((wave+1)+' 웨이브 · 특수 몬스터 '+waveRequired+'마리');
+  scheduleSpecialGroup(waveRequired,wave+1);
+}
+function retryClearWaveSpawns() {
+  if(waveStartedAt===null||waveClearAt!==null||time<waveRetryAt)return;
+  waveRetryAt=time+1;
+  const pending=specialDrops.filter(d=>d.clearWave===wave+1);
+  const missing=waveRequired-waveSpawned-pending.length;
+  if(missing>0)scheduleSpecialGroup(missing,wave+1,!waveNearSpawned&&!pending.some(d=>d.near));
+}
+function checkClearWave() {
+  if(waveStartedAt===null||waveClearAt!==null||waveSpawned<waveRequired||specialDrops.length||hasSpecial())return;
+  waveClearAt=time+CLEAR_DELAY;
+  if(wave+1>=CLEAR_LEVEL_START){
+    waveLevelCredits++;
+    announce((wave+1)+' 웨이브 클리어! 레벨업 기회 +1');
+  }else announce((wave+1)+' 웨이브 클리어! 10초 후 다음 웨이브');
 }
 function updateSpecialDrop(profile){
   for(const drop of [...specialDrops]){
@@ -1107,8 +1348,12 @@ function updateSpecialDrop(profile){
     if(time+1e-8<drop.landAt)continue;
     const {x,y}=drop;
     specialDrops.splice(specialDrops.indexOf(drop),1);
-    if((wave+1<16&&hasSpecial())||!reservePrioritySlot(MAX_ENEMIES-specialDrops.length))continue;
+    if((!legendMode&&wave+1<16&&hasSpecial())||!reservePrioritySlot(enemyLimit()-specialDrops.length))continue;
     enemies.push(createEnemy(drop.type,x,y,profile,true));
+    if(waveStartedAt!==null&&drop.clearWave===wave+1){
+      waveSpawned++;
+      if(drop.near)waveNearSpawned=true;
+    }
     // Arrival itself remains visual only, distinct from the subsequent jump attack.
     effects.push({ring:true,x,y,r:SPECIAL_RADIUS,life:.32,max:.32,color:'#dc4257'});
     for(let i=0;i<12;i++){
@@ -1152,21 +1397,35 @@ function drawFallingSpecial(ox,oy){
   }
 }
 
+function resetWallStuck(enemy){
+  enemy.wallStuckTime=0;enemy.wallJumpRetryAt=0;
+}
 function followEnemy(enemy,dt) {
   const dx=player.x-enemy.x,dy=player.y-enemy.y;
-  const distance=Math.hypot(dx,dy)||1;
-  if (distance<=enemy.r+3) return distance;
+  const distance=Math.hypot(dx,dy)||1,priority=enemy.boss||enemy.special;
+  if(distance<=enemy.r+3){
+    if(priority)resetWallStuck(enemy);
+    return distance;
+  }
   let angle=Math.atan2(dy,dx),speed=enemy.speed;
   if (enemy.style==='weave') angle+=Math.sin(gameTick*3+enemy.phase)*.44;
   if (enemy.steer>0) {enemy.steer-=dt;angle+=enemy.turn*1.08;}
   const fromX=enemy.x,fromY=enemy.y;
   if(Math.abs(Math.cos(angle))>.08) enemy.facing=Math.sign(Math.cos(angle));
-  moveEntity(enemy,Math.cos(angle)*speed*dt,Math.sin(angle)*speed*dt,enemy.r*.72);
+  let hitBuilding=moveEntity(enemy,Math.cos(angle)*speed*dt,Math.sin(angle)*speed*dt,enemy.r*.72);
   if (Math.hypot(enemy.x-fromX,enemy.y-fromY)<speed*dt*.35) {
     // Keep the same detour until it has had a chance to clear the wall.
     if (enemy.steer<=0) enemy.steer=rand(.45,.85);
     const detour=angle+enemy.turn*1.25;
-    moveEntity(enemy,Math.cos(detour)*speed*dt,Math.sin(detour)*speed*dt,enemy.r*.72);
+    const detourBlocked=moveEntity(enemy,Math.cos(detour)*speed*dt,Math.sin(detour)*speed*dt,enemy.r*.72);
+    hitBuilding=hitBuilding||detourBlocked;
+  }
+  // Only consecutive, attempted walking frames that hit a real building
+  // and fail to change either coordinate count. Sliding/detouring resets it.
+  if(priority){
+    if(hitBuilding&&Math.hypot(enemy.x-fromX,enemy.y-fromY)<=WALL_STUCK_EPSILON){
+      enemy.wallStuckTime=Math.min(WALL_STUCK_SECONDS,(enemy.wallStuckTime??0)+dt);
+    }else resetWallStuck(enemy);
   }
   return Math.hypot(enemy.x-player.x,enemy.y-player.y);
 }
@@ -1177,27 +1436,90 @@ function segmentDistance(point,x,y,dx,dy) {
   return Math.hypot(point.x-x-dx*fraction,point.y-y-dy*fraction);
 }
 
-function bossDashKind(enemy,elapsed=time) {
+function bossDashKind(enemy,elapsed=combatElapsed()) {
   const kinds=waveNumberAt(elapsed)>=PATTERN.comboWave
     ? ['normal','zigzag','normalRadial','zigzagRadial'] : ['normal','zigzag'];
   return kinds[Math.floor(Math.random()*kinds.length)];
 }
-function priorityAttackWeights(distance,elapsed=time) {
+// Test the finite centre-to-centre segment against the same building
+// footprints used by blocked(), including buildings in neighboring tiles.
+function segmentHitsBuilding(ax,ay,bx,by,left,top,right,bottom){
+  let enter=0,exit=1;
+  for(const [origin,delta,low,high] of [[ax,bx-ax,left,right],[ay,by-ay,top,bottom]]){
+    if(delta===0){if(origin<low||origin>high)return false;continue;}
+    const a=(low-origin)/delta,b=(high-origin)/delta;
+    enter=Math.max(enter,Math.min(a,b));exit=Math.min(exit,Math.max(a,b));
+    if(enter>exit)return false;
+  }
+  return true;
+}
+function buildingBetween(a,b){
+  for(let ty=Math.floor(Math.min(a.y,b.y)/TILE);ty<=Math.floor(Math.max(a.y,b.y)/TILE);ty++){
+    for(let tx=Math.floor(Math.min(a.x,b.x)/TILE);tx<=Math.floor(Math.max(a.x,b.x)/TILE);tx++){
+      const ox=tx*TILE,oy=ty*TILE;
+      for(const lot of cityLayout(tx,ty).buildings){
+        const left=ox+lot.x+lot.w*.06,right=ox+lot.x+lot.w*.92;
+        const top=oy+lot.y+lot.h*.16,bottom=oy+lot.y+lot.h*.83;
+        if(segmentHitsBuilding(a.x,a.y,b.x,b.y,left,top,right,bottom))return true;
+      }
+    }
+  }
+  return false;
+}
+function specialSequenceEnabled(enemy,elapsed=combatElapsed()){
+  return !legendMode&&enemy.special&&waveNumberAt(elapsed)>=SPECIAL_SEQUENCE.startWave;
+}
+function specialSequenceChance(waveNumber){
+  return waveNumber<SPECIAL_SEQUENCE.startWave?0:Math.min(SPECIAL_SEQUENCE.maxChance,
+    SPECIAL_SEQUENCE.startChance+(waveNumber-SPECIAL_SEQUENCE.startWave)*SPECIAL_SEQUENCE.step);
+}
+function priorityAttackWeights(distance,elapsed=combatElapsed(),obstructed=false,sequence=false) {
   const blend=clamp((distance-PRIORITY_ATTACK.near)/(PRIORITY_ATTACK.far-PRIORITY_ATTACK.near),0,1);
-  const dash=65-50*blend,jump=15+50*blend;
+  // Near: 65/15/20; far: 5/90/5. Legacy Legend balance stays independent.
+  const jump=15+(legendMode?50:75)*blend,radial=20-(legendMode?0:15)*blend;
+  const dash=100-jump-radial;
+  if(sequence){
+    if(obstructed)return [{kind:'jump',weight:100}];
+    return [{kind:'normal',weight:dash},{kind:'jump',weight:jump},{kind:'radial',weight:radial}];
+  }
   const mixed=waveNumberAt(elapsed)>=PATTERN.comboWave;
   const charges=mixed?['normal','zigzag','normalRadial','zigzagRadial']:['normal','zigzag'];
   const jumps=mixed?['jump','jumpRadial']:['jump'];
+  if(obstructed)return jumps.map(kind=>({kind,weight:100/jumps.length}));
   return [...charges.map(kind=>({kind,weight:dash/charges.length})),
-    ...jumps.map(kind=>({kind,weight:jump/jumps.length})),{kind:'radial',weight:20}];
+    ...jumps.map(kind=>({kind,weight:jump/jumps.length})),{kind:'radial',weight:radial}];
 }
-function choosePriorityAttack(distance,elapsed=time) {
-  const weights=priorityAttackWeights(distance,elapsed);
+function choosePriorityAttack(distance,elapsed=combatElapsed(),obstructed=false,sequence=false) {
+  const weights=priorityAttackWeights(distance,elapsed,obstructed,sequence);
   let roll=Math.random()*100;
   for(const {kind,weight} of weights){roll-=weight;if(roll<0)return kind;}
   return weights.at(-1).kind;
 }
+function startPriorityPattern(enemy,kind,sequence=false) {
+  // Standalone radial already fires one burst. A dash or jump can add the
+  // same single burst and telegraph used by the original mixed attacks.
+  if(sequence&&kind!=='radial'&&Math.random()<SPECIAL_SEQUENCE.radialChance){
+    kind=kind==='jump'?'jumpRadial':'normalRadial';
+  }
+  return kind==='jump'||kind==='jumpRadial'||kind==='radial'?
+    startEnemyPattern(enemy,kind):beginBossDash(enemy,kind);
+}
 function finishPriorityAttack(enemy) {
+  resetWallStuck(enemy);
+  const sequence=enemy.specialSequence;
+  // Every additional pattern gets its own distance-weighted random choice,
+  // warning, and normal execution/recovery. No extra cooldown within a burst.
+  // Keep the normal 150-unit reach; a target that escaped breaks the sequence.
+  if(sequence&&!enemy.dead&&mode==='playing'&&sequence.count<SPECIAL_SEQUENCE.maxPatterns&&
+      dist(enemy,player)<PRIORITY_ATTACK.reach&&
+      Math.random()<specialSequenceChance(waveNumberAt(combatElapsed()))){
+    const kind=choosePriorityAttack(dist(enemy,player),combatElapsed(),false,true);
+    if(startPriorityPattern(enemy,kind,true)){
+      sequence.count++;
+      return;
+    }
+  }
+  enemy.specialSequence=null;
   enemy.patternCooldown=rand(PRIORITY_ATTACK.cooldownMin,PRIORITY_ATTACK.cooldownMax);
 }
 function schedulePriorityAttack(dt) {
@@ -1206,12 +1528,26 @@ function schedulePriorityAttack(dt) {
   for(const enemy of enemies){
     if(enemy.dead||(!enemy.boss&&!enemy.special)||enemy.pattern||enemy.dashState!=='walk')continue;
     enemy.patternCooldown=Math.max(0,(enemy.patternCooldown??PRIORITY_ATTACK.firstMin)-dt);
-    if(enemy.patternCooldown>0||dist(enemy,player)>=PRIORITY_ATTACK.reach)continue;
-    const kind=choosePriorityAttack(dist(enemy,player));
-    const started=kind==='jump'||kind==='jumpRadial'||kind==='radial'
-      ?startEnemyPattern(enemy,kind):beginBossDash(enemy,kind);
+    const distance=dist(enemy,player);
+    if(distance>=PRIORITY_ATTACK.reach)continue;
+    const wallEscape=(enemy.wallStuckTime??0)+1e-8>=WALL_STUCK_SECONDS;
+    // A full second of real wall blockage triggers an escape jump even
+    // during the usual walking cooldown. All other attacks keep their timer.
+    if(wallEscape){
+      if(time+1e-8<(enemy.wallJumpRetryAt??0))continue;
+    }else if(enemy.patternCooldown>0)continue;
+    const elapsed=combatElapsed(),sequence=specialSequenceEnabled(enemy,elapsed);
+    const kind=choosePriorityAttack(distance,elapsed,wallEscape,sequence);
+    const started=startPriorityPattern(enemy,kind,sequence);
+    if(started){
+      enemy.specialSequence=sequence?{count:1}:null;
+      if(wallEscape)enemy.pattern.wallEscape=true;
+    }
     // Retry only this monster if a valid landing point is unavailable.
-    if(!started)enemy.patternCooldown=PRIORITY_ATTACK.retry;
+    if(!started){
+      if(wallEscape)enemy.wallJumpRetryAt=time+PRIORITY_ATTACK.retry;
+      else enemy.patternCooldown=PRIORITY_ATTACK.retry;
+    }
   }
 }
 function aimDashAtPlayer(enemy) {
@@ -1241,10 +1577,11 @@ function prepareBossDashLeg(enemy) {
 function beginBossDash(enemy,kind=bossDashKind(enemy)) {
   const zigzag=kind==='zigzag'||kind==='zigzagRadial';
   const radial=kind==='normalRadial'||kind==='zigzagRadial';
-  if(radial&&waveNumberAt(time)<PATTERN.comboWave)return false;
+  if(radial&&waveNumberAt(combatElapsed())<PATTERN.comboWave)return false;
+  resetWallStuck(enemy);
   // Original unscaled pursuit reference for every charged leg; only the
   // chain's distance/duration and its target behavior have changed.
-  const dashReference=enemy.baseSpeed===undefined?enemy.speed/(MONSTER_WALK_SPEED_MULTIPLIER*PRIORITY_WALK_SPEED_MULTIPLIER):enemy.baseSpeed*difficultyAt(time).speedMultiplier;
+  const dashReference=enemy.baseSpeed===undefined?enemy.speed/(MONSTER_WALK_SPEED_MULTIPLIER*PRIORITY_WALK_SPEED_MULTIPLIER):enemy.baseSpeed*difficultyAt(combatElapsed()).speedMultiplier;
   enemy.dashSpeed=Math.max(BOSS_CHARGE.speed,dashReference*2.5)*(cowardMode?.5:1);
   const legs=zigzag?CHAIN_DASH.minLegs+Math.floor(Math.random()*(CHAIN_DASH.maxLegs-CHAIN_DASH.minLegs+1)):1;
   const radialLeg=radial?Math.floor(Math.random()*legs):-1;
@@ -1335,11 +1672,12 @@ function revivalBoostActive(){return player.revivalBoost&&player.inv>0;}
 function effectiveAttackDamage(){return player.damage*PLAYER_ATTACK_MULTIPLIER*(revivalBoostActive()?REVIVAL_ATTACK_MULTIPLIER:1);}
 // All incoming attacks use the same invulnerability and revival rules as contact.
 function damagePlayer(amount) {
-  if(mode!=='playing'||player.inv>0)return false;
-  player.hp=Math.max(0,player.hp-amount);
+  if(legendMode||mode!=='playing'||player.inv>0)return false;
+  const beforeHp=player.hp;
+  player.hp=Math.max(beforeHp>=90?10:0,beforeHp-amount);
   player.inv=player.recoveryTime;
   player.revivalBoost=false;
-  effects.push({x:player.x,y:player.y-14,vx:0,vy:-27,life:.48,text:'-'+Math.round(amount),color:'#ff9690'});
+  effects.push({x:player.x,y:player.y-14,vx:0,vy:-27,life:.48,text:'-'+Math.round(beforeHp-player.hp),color:'#ff9690'});
   if(player.hp<=0) {
     if(player.reviveKits>0){player.reviveKits--;player.hp=player.maxHp;player.inv=REVIVAL_SECONDS;player.revivalBoost=true;announce('부활!');updateHUD();}
     else {endGame();return true;}
@@ -1368,7 +1706,7 @@ function radialDirections(angle) {
 }
 function startEnemyPattern(enemy,kind) {
   if(kind==='jump'||kind==='jumpRadial'){
-    if(kind==='jumpRadial'&&waveNumberAt(time)<PATTERN.comboWave)return false;
+    if(kind==='jumpRadial'&&waveNumberAt(combatElapsed())<PATTERN.comboWave)return false;
     const target=chooseJumpTarget(enemy);
     if(!target)return false;
     const combo=kind==='jumpRadial';
@@ -1377,6 +1715,7 @@ function startEnemyPattern(enemy,kind) {
   }else{
     enemy.pattern={kind:'radial',state:'warning',elapsed:0,x:enemy.x,y:enemy.y,rays:radialDirections(rand(0,TAU))};
   }
+  resetWallStuck(enemy);
   return true;
 }
 function fireEnemyRadial(enemy,pattern) {
@@ -1414,7 +1753,8 @@ function updateEnemyPattern(enemy,dt) {
   finishEnemyPattern(enemy);
 }
 function movePriorityEnemy(enemy,dt) {
-  if(enemy.pattern){updateEnemyPattern(enemy,dt);return Infinity;}
+  if(enemy.pattern){resetWallStuck(enemy);updateEnemyPattern(enemy,dt);return Infinity;}
+  if(enemy.dashState!=='walk')resetWallStuck(enemy);
   return (enemy.boss||enemy.special)?moveBoss(enemy,dt):followEnemy(enemy,dt);
 }
 function updateEnemyProjectiles(dt) {
@@ -1464,9 +1804,13 @@ function drawEnemyProjectile(b,ox,oy) {
   ellipse(ctx,x-1,y-1,1.4,1.4,'#fff1c9');
 }
 
-function hurtEnemy(enemy,amount) {
+function hurtEnemy(enemy,amount,fromChalk=false) {
   if (enemy.dead) return;
-  enemy.hp -= amount;
+  if(legendMode&&enemy.special){
+    if(!fromChalk)return;
+    amount=1;
+  }
+  enemy.hp=legendMode?Math.max(0,enemy.hp-amount):enemy.hp-amount;
   enemy.flash=.12;
   if (enemy.hp>0) return;
   enemy.dead=true;
@@ -1484,8 +1828,22 @@ function hurtEnemy(enemy,amount) {
 function shoot(volleys=1) {
   const targets=enemies.filter(enemy=>!enemy.dead&&dist(enemy,player)<player.range)
     .sort((a,b)=>dist(a,player)-dist(b,player));
-  if (!targets.length) return false;
+  if(!targets.length&&!legendMode)return false;
   const speed=player.boltSpeed;
+  if(legendMode){
+    // Keep the configured number of chalk projectiles per volley even with no target.
+    // Use unassigned chalks as a rotating radial fan.
+    for(let volley=0;volley<volleys;volley++){
+      player.volleys++;
+      for(let i=0;i<player.multi;i++){
+        const target=targets[i];
+        const direction=target?Math.atan2(target.y+1-(target.jumpHeight||0)-player.y,target.x-player.x):player.volleys*.37+i*TAU/player.multi;
+        bullets.push({x:player.x,y:player.y-8,vx:Math.cos(direction)*speed,vy:Math.sin(direction)*speed,
+          speed,distance:player.range,damage:Infinity,critical:false,tier:2,hitsLeft:1,hit:null});
+      }
+    }
+    return true;
+  }
   for (let volley=0;volley<volleys;volley++) {
     player.volleys++;
     const critical=player.critical>0 && player.volleys%3===0;
@@ -1566,7 +1924,7 @@ function updateBullets(dt) {
       contacts.sort((a,b)=>a.projection-b.projection);
       for(const {enemy} of contacts) {
         if(enemy.dead) continue;
-        hurtEnemy(enemy,bullet.damage);
+        hurtEnemy(enemy,bullet.damage,true);
         playImpactHit();
         if(--bullet.hitsLeft===0) break;
         (bullet.hit??=new Set()).add(enemy);
@@ -1590,6 +1948,7 @@ window.addEventListener('keydown',e=>{const key=e.key.length===1?e.key.toLowerCa
 window.addEventListener('keyup',e=>keys.delete(e.key.length===1?e.key.toLowerCase():e.key));
 window.addEventListener('blur',()=>{if(mode==='playing')setMode('paused');else clearInput();});document.addEventListener('visibilitychange',()=>{if(document.hidden&&mode==='playing')setMode('paused');});
 function update(dt){
+ if(legendMode&&time+dt+1e-8>=LEGEND_SECONDS){beginLegendEnding();return;}
  time+=dt;gameTick+=dt;player.inv=player.inv-dt>1e-9?player.inv-dt:0;
  if(player.inv===0)player.revivalBoost=false;
  player.hp=Math.min(player.maxHp,player.hp+player.regen*dt);
@@ -1605,26 +1964,32 @@ function update(dt){
  walk+=traveled*.21;
  const gait=traveled>0 ? Math.min(1,traveled/(dt*55)) : 0;
  stride+=(gait-stride)*(1-Math.exp(-dt*15));
- const nextWave=Math.floor((time+1e-8)/WAVE_SECONDS);
- if (nextWave!==wave) {
-   const previousFactor=waveHealthFactor(wave+1);
-   wave=nextWave;
-   if(previousFactor!==waveHealthFactor(wave+1))for(const enemy of enemies)applyWaveHealth(enemy,wave+1);
-   announce((wave+1)+' 웨이브 · 몬스터 강화!');
+ if(!legendMode&&waveStartedAt===null){
+   const nextWave=Math.floor((time+1e-8)/WAVE_SECONDS);
+   if(nextWave>=CLEAR_WAVE_START-1){
+     enterClearWave(Math.max(CLEAR_WAVE_START-1,wave));
+   }else if(nextWave!==wave){
+     const previousFactor=waveHealthFactor(wave+1);
+     wave=nextWave;
+     if(previousFactor!==waveHealthFactor(wave+1))for(const enemy of enemies)applyWaveHealth(enemy,wave+1);
+     announce((wave+1)+' 웨이브 · 몬스터 강화!');
+   }
+ }else if(!legendMode&&waveClearAt!==null&&time+1e-8>=waveClearAt){
+   enterClearWave(wave+1);
  }
- const difficulty=difficultyAt(time);
- if (wave+1>=nextSpecialWave) {
-   // Consume this scheduled wave regardless of whether a special is alive.
-   // Never queue up skipped waves for later.
+ if(!legendMode){unlockVeteranIfEligible();updateLegendProgress();}
+ const difficulty=difficultyAt(combatElapsed());
+ if(legendMode)updateLegendSpawns(dt,difficulty);
+ if (!legendMode&&waveStartedAt===null&&wave+1>=nextSpecialWave) {
    const interval=SPECIAL_WAVE_INTERVAL;
-   nextSpecialWave=wave+1>=15?wave+2:(Math.floor((wave+1)/interval)+1)*interval;
-   const count=wave+1>=31?4:wave+1>=26?3:wave+1>=20?2:1;
-   scheduleSpecialGroup(count);
+   nextSpecialWave=(Math.floor((wave+1)/interval)+1)*interval;
+   scheduleSpecialGroup(1);
  }
+ if(!legendMode)retryClearWaveSpawns();
  updateSpecialDrop(difficulty);
  // After wave 15 no new bosses are queued, even if a prior spawn failed.
  // Existing living bosses and ordinary monsters are not removed.
- if(wave+1>=BOSS_END_WAVE)nextBossWave=Infinity;
+ if(legendMode||wave+1>=BOSS_END_WAVE)nextBossWave=Infinity;
  else if (wave+1>=nextBossWave) {
    const bossType=BOSS_ROTATION[(nextBossWave/(BOSS_WAVE_INTERVAL)-1)%BOSS_ROTATION.length];
    if(spawn(bossType,true,false,difficulty)) {
@@ -1635,6 +2000,7 @@ function update(dt){
  if(time>=growthUntil) $('growthNotice').hidden=true;
  if (time>announceUntil) $('announcement').classList.remove('visible');
  updateItems(dt);
+ if(!legendMode){
  spawnClock-=dt;
  if (spawnClock<=0) {
    // Preserve elapsed spawn credit even when the interval becomes shorter
@@ -1643,6 +2009,7 @@ function update(dt){
    const available=Math.max(0,MAX_ENEMIES-enemies.length-specialDrops.length);
    for (let i=0;i<Math.min(available,due);i++) spawn(randomType(),false,time<8,difficulty);
    spawnClock+=due/difficulty.spawnRate;
+ }
  }
  shotClock-=dt;
  if (shotClock<=0) {
@@ -1667,18 +2034,20 @@ function update(dt){
  updateEnemyProjectiles(dt);
  if(mode!=='playing')return;
  // Separate crowds slightly so each sprite stays legible.
- for(let i=0;i<enemies.length;i++){const a=enemies[i];if(a.dead||a.boss||a.special)continue;for(let j=i+1;j<enemies.length;j++){const b=enemies[j];if(b.dead||b.boss||b.special)continue;const dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy,min=(a.r+b.r)*.73;if(d2>0.01&&d2<min*min){const d=Math.sqrt(d2),f=(min-d)*.12/d;moveEntity(a,-dx*f,-dy*f,a.r*.72);moveEntity(b,dx*f,dy*f,b.r*.72);}}}
+ if(legendMode)separateLegendCrowd();
+ else for(let i=0;i<enemies.length;i++){const a=enemies[i];if(a.dead||a.boss||a.special)continue;for(let j=i+1;j<enemies.length;j++){const b=enemies[j];if(b.dead||b.boss||b.special)continue;const dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy,min=(a.r+b.r)*.73;if(d2>0.01&&d2<min*min){const d=Math.sqrt(d2),f=(min-d)*.12/d;moveEntity(a,-dx*f,-dy*f,a.r*.72);moveEntity(b,dx*f,dy*f,b.r*.72);}}}
  updateBullets(dt);
  enemies=enemies.filter(enemy=>!enemy.dead&&(enemy.special||dist(enemy,player)<1200));
  updateGems(dt);
  for(const fx of effects){fx.life-=dt;if(!fx.ring){fx.x+=fx.vx*dt;fx.y+=fx.vy*dt;}}effects=effects.filter(f=>f.life>0);
- if(xp>=xpNeed)levelUp();if(time-lastHud>.10){lastHud=time;updateHUD();}
+ if(!legendMode){checkClearWave();
+ if(waveLevelCredits>0||xp>=xpNeed)levelUp();}if(time-lastHud>.10){lastHud=time;updateHUD();}
 }
 function drawDiamond(x,y,value){const blue=value>=5?'#79dbe5':'#a5e4a0';pixel(ctx,x-1,y-3,3,1,'#e9ffe0');pixel(ctx,x-3,y-2,7,3,blue);pixel(ctx,x-2,y+1,5,2,'#4baaa2');pixel(ctx,x,y+3,1,1,'#314d63');}
 let menuTime=0;
 function chalkTier(characterLevel){return characterLevel>=15?2:characterLevel>=5?1:0;}
 function characterEvolution(characterLevel){return {glow:characterLevel>=20,wings:characterLevel>=25};}
-function drawPlayerEvolution(c,x,y,characterLevel,t) {
+function drawPlayerEvolution(c,x,y,characterLevel,t,gold=false) {
   const {glow,wings}=characterEvolution(characterLevel);
   if(!glow) return;
   c.save();
@@ -1691,11 +2060,11 @@ function drawPlayerEvolution(c,x,y,characterLevel,t) {
     const lift=Math.round(Math.sin(t*5)*1.5);
     for(const side of [-1,1]) {
       c.save();c.translate(x,y-11);c.scale(side,1);
-      const feather=(d,fill)=>{const shape=new Path2D(d);c.save();c.translate(0,lift);c.fillStyle=fill;c.strokeStyle='#8b9bb2';c.lineWidth=.65;c.lineJoin='round';c.fill(shape);c.stroke(shape);c.restore();};
-      feather('M5 2 C8 -9 18 -15 29 -23 C29 -15 26 -8 21 -4 C27 -9 30 -12 32 -13 C31 -5 26 1 20 4 C25 1 28 0 30 0 C27 7 21 10 15 10 C19 10 21 11 23 12 C17 16 10 13 5 8 Z','#fffdf5');
-      feather('M7 3 C12 -3 19 -8 25 -15 C24 -7 19 -1 13 4 Z','#d9e4f0');
-      feather('M8 6 C14 3 21 0 26 -4 C23 3 17 7 11 9 Z','#e5edf5');
-      feather('M8 9 C13 8 19 7 23 5 C20 11 14 13 8 11 Z','#f2f5fa');
+      const feather=(d,fill)=>{const shape=new Path2D(d);c.save();c.translate(0,lift);c.fillStyle=fill;c.strokeStyle=gold?'#9b5b15':'#8b9bb2';c.lineWidth=.65;c.lineJoin='round';c.fill(shape);c.stroke(shape);c.restore();};
+      feather('M5 2 C8 -9 18 -15 29 -23 C29 -15 26 -8 21 -4 C27 -9 30 -12 32 -13 C31 -5 26 1 20 4 C25 1 28 0 30 0 C27 7 21 10 15 10 C19 10 21 11 23 12 C17 16 10 13 5 8 Z',gold?'#ffe383':'#fffdf5');
+      feather('M7 3 C12 -3 19 -8 25 -15 C24 -7 19 -1 13 4 Z',gold?'#fff4bb':'#d9e4f0');
+      feather('M8 6 C14 3 21 0 26 -4 C23 3 17 7 11 9 Z',gold?'#eeaf36':'#e5edf5');
+      feather('M8 9 C13 8 19 7 23 5 C20 11 14 13 8 11 Z',gold?'#ffc956':'#f2f5fa');
       c.restore();
     }
   }
@@ -1810,16 +2179,16 @@ function render(t,blend=1) {
    if(enemy.boss||enemy.special)drawBossLane(enemy,enemy.x-ox,enemy.y-oy);
    drawEnemyPattern(enemy,ox,oy);
  }
- const revived=revivalBoostActive();
+ const revived=revivalBoostActive(),legendGlow=mode==='legendEnding';
  const entities=inView.concat(revived?[]:[player]).sort((a,b)=>(a===player?camera.y:a.y)-(b===player?camera.y:b.y));
  if(revived)entities.push(player);
  for(const entity of entities) {
    if(entity===player) {
      const phase=previousWalk+(walk-previousWalk)*blend;
      const strength=previousStride+(stride-previousStride)*blend;
-     drawPlayerEvolution(ctx,px,py,level,gameTick);
+     drawPlayerEvolution(ctx,px,py,legendMode?25:level,gameTick,legendMode);
      if(revived)drawRevivalStudent(ctx,px,py,character,phase,player.face,strength);
-     else spriteStudent(ctx,px,py,character,phase,player.face,1,Math.min(.33,player.inv*.6),strength);
+     else spriteStudent(ctx,px,py,character,phase,player.face,1,Math.min(.33,player.inv*.6),strength,true,legendMode);
      pixel(ctx,px-4,py-30,8,2,'#83bc68');
      pixel(ctx,px-2,py-28,4,1,'#83bc68');
    } else if(entity.jumpHeight>0){
@@ -1845,6 +2214,16 @@ function render(t,blend=1) {
      ctx.beginPath();ctx.arc(fx.x-ox,fx.y-oy,fx.r*(1.06-fx.life/fx.max*.08),0,TAU);ctx.stroke();ctx.restore();}else if(fx.text){ctx.font='bold 9px system-ui,sans-serif';ctx.textAlign='center';ctx.fillStyle=fx.color;ctx.fillText(fx.text,fx.x-ox,fx.y-oy);}else pixel(ctx,fx.x-ox,fx.y-oy,2,2,fx.color);}
  // Indicators for out-of-view bosses.
  for(const e of enemies)if((e.boss||e.special)&&(e.x<ox||e.x>ox+W||e.y<oy||e.y>oy+H)){const a=Math.atan2(e.y-player.y,e.x-player.x),s=Math.min((W/2-12)/Math.max(Math.abs(Math.cos(a)),.001),(H/2-34)/Math.max(Math.abs(Math.sin(a)),.001));const x=W/2+Math.cos(a)*s,y=H/2+Math.sin(a)*s;ctx.fillStyle=e.special?'#d95060':'#f6ba70';ctx.beginPath();ctx.moveTo(x+Math.cos(a)*5,y+Math.sin(a)*5);ctx.lineTo(x+Math.cos(a+2.5)*5,y+Math.sin(a+2.5)*5);ctx.lineTo(x+Math.cos(a-2.5)*5,y+Math.sin(a-2.5)*5);ctx.closePath();ctx.fill();}
+ if(legendGlow){
+   const progress=clamp(legendFinishElapsed/LEGEND_FINISH_SECONDS,0,1);
+   const light=ctx.createRadialGradient(px,py-11,0,px,py-11,Math.max(W,H)*(.18+.65*progress));
+   light.addColorStop(0,'rgba(255,255,235,'+(.75+.25*progress)+')');
+   light.addColorStop(.24,'rgba(255,235,150,'+(.42+.34*progress)+')');
+   light.addColorStop(1,'rgba(255,255,250,0)');
+   ctx.fillStyle=light;ctx.fillRect(0,0,W,H);
+   ctx.fillStyle='rgba(255,255,245,'+(.04+.94*progress*progress)+')';
+   ctx.fillRect(0,0,W,H);
+ }
  if(pointer!==null&&mode==='playing'){const rect=canvas.getBoundingClientRect(),x=(joy.x-rect.left)*W/(cssW||1),y=(joy.y-rect.top)*H/(cssH||1);ellipse(ctx,x,y,21,21,'#15233b55');ctx.lineWidth=1;ctx.strokeStyle='#eff4d1a2';ctx.beginPath();ctx.arc(x,y,21,0,TAU);ctx.stroke();ellipse(ctx,x+joy.dx*14,y+joy.dy*14,8,8,'#d8efb993');}
 }
 resize();
@@ -1867,6 +2246,7 @@ function loop(now) {
     }
   } else {
     accumulator=0;
+    if(mode==='legendEnding')advanceLegendEnding(dt);
     if(mode==='menu'||mode==='info') menuTime+=dt;
   }
   render(now/1000,mode==='playing'?clamp(accumulator/FIXED_STEP,0,1):1);

@@ -352,6 +352,12 @@ const MAX_ENEMIES=150, MAX_RANGE=200;
 const DIFFICULTY_RANGE_REFERENCE=180, DIFFICULTY_DAMAGE_REFERENCE=9;
 let spawnClock=0,shotClock=0,nextBossWave=BOSS_WAVE_INTERVAL,wave=0;
 let nextSpecialWave=SPECIAL_WAVE_INTERVAL,specialDrops=[];
+const BOMB_RADIUS=86;
+const PATTERN=Object.freeze({jumpWarning:.95,jumpFlight:.55,jumpRadius:35,radialWarning:1.1*2/3,
+  projectileCount:8,projectileSpeed:108,projectileRange:174,projectileRadius:3.5,
+  comboWave:15,comboJumpRayWarning:(.95+.55)*2/3});
+const ZIGZAG=Object.freeze({legs:3,angle:Math.PI/7.5,flankDuration:.48,minimumDistance:30});
+let enemyProjectiles=[],nextPatternAt=0;
 let announceUntil=0,growthUntil=0,walk=0,stride=0,previousWalk=0,previousStride=0,lastHud=0,gameTick=0;
 const keys=new Set();let pointer=null,joy={x:0,y:0,dx:0,dy:0},input={x:0,y:0};
 function clearInput(){keys.clear();pointer=null;joy.dx=joy.dy=0;input.x=input.y=0;}
@@ -366,13 +372,13 @@ player = newPlayer();
 function reset() {
   player = newPlayer();
   enemies=[]; bullets=[]; gems=[]; effects=[]; pickups=[];
-  buffs={attack:0,speed:0,shield:0};
+  enemyProjectiles=[];nextPatternAt=0;
   time=0; kills=0; level=1; xp=0; xpNeed=experienceNeeded(1);
   spawnClock=.2; shotClock=0; itemClock=12; wave=0; nextBossWave=BOSS_WAVE_INTERVAL;
   nextSpecialWave=SPECIAL_WAVE_INTERVAL;specialDrops=[];
   walk=0;stride=0;previousWalk=0;previousStride=0;lastHud=0;gameTick=0;announceUntil=0;growthUntil=0;
   $('growthNotice').hidden=true;
-  questionDeck=shuffle(ALL_QUESTIONS); runCorrect.clear(); quizCycle=0; activeQuestion=null; questionAnswered=false; quizRequired=0; quizCorrect=0; quizWrong=0; roundCompleted.clear();
+  questionDeck=shuffle(ALL_QUESTIONS); runCorrect.clear(); quizCycle=0; activeQuestion=null; avoidWrongId=null; questionAnswered=false; quizRequired=0; quizCorrect=0; quizWrong=0; roundCompleted.clear();
   $('announcement').classList.remove('visible');
   clearInput();
 }
@@ -420,7 +426,7 @@ function showMenu(){reset();setMode('menu');updateRecords();}
 $('start').addEventListener('click',()=>startGame(false));$('cowardStart').addEventListener('click',()=>startGame(true));$('retry').addEventListener('click',()=>startGame(cowardMode));
 $('pause').addEventListener('click',()=>{if(mode==='playing')setMode('paused');});$('resume').addEventListener('click',()=>setMode('playing'));$('quit').addEventListener('click',showMenu);$('home').addEventListener('click',showMenu);
 function showInfo(k,title,markup){$('infoKicker').textContent=k;$('infoTitle').textContent=title;$('infoBody').innerHTML=markup;setMode('info');}
-$('help').addEventListener('click',()=>showInfo('HOW TO PLAY','조작 방법','<ul><li><strong>이동:</strong> 화면 아무 곳에서나 손가락을 누르고 원하는 방향으로 드래그하세요. 떼면 멈춥니다.</li><li><strong>공격:</strong> 가장 가까운 몬스터에게 자동으로 분필을 던집니다.</li><li><strong>강화:</strong> 경험치를 모으면 레벨업에 도전합니다. 짝수 레벨로 올라갈 때는 퀴즈 없이 능력을 하나 선택하세요. 홀수 레벨로 올라갈 때는 전체 화학 문제를 무작위 순서로 풀고 요구된 문제를 모두 맞힌 후 능력을 선택합니다. 목표 레벨 3은 1문제, 5·7·9는 2문제, 11·13은 3문제, 15·17·19는 4문제, 21 이상의 홀수 레벨은 5문제입니다. 한 번의 도전에서 총 2회 틀리면 해당 필요 경험치를 소모하고 레벨업에 실패합니다. 강화는 이번 게임 내내 누적됩니다. 정답을 맞힌 퀴즈는 212문제를 모두 맞힐 때까지 다시 나오지 않습니다. 레벨 5부터 황금빛 분필, 15부터 검붉은 분필, 20부터 캐릭터의 발광, 25부터 날개가 나타납니다. 레벨 10·15·20부터 필요 경험치는 기존의 2·3·4배로 증가합니다.</li><li><strong>목표:</strong> 체력이 남아 있는 동안 계속 플레이합니다. 몬스터 한 마리당 1점입니다.</li><li><strong>아이템:</strong> 필드 공격·이동 강화는 60초 동안 적용됩니다. 체력이 50 이하이면 근처에 구급상자가 생성되며, 획득하면 체력을 회복합니다. 피격 직후 1초 동안 추가 피해를 받지 않습니다. 레벨 10마다 부활 키트 1개를 획득하며, 체력이 0이 되면 자동으로 1개를 사용하여 최대 체력으로 부활합니다.</li><li><strong>난이도:</strong> 25초마다 웨이브가 진행되며, 웨이브와 영구 강화가 진행될수록 몬스터가 더 자주, 빠르게 등장합니다. 일시적인 필드 버프는 이 난이도 계산에 반영되지 않습니다.</li><li><strong>보스:</strong> 3웨이브마다 등장하며 0.3초간 돌진을 예고합니다. 붉은 돌진 경로에서 옆으로 피하세요.</li><li><strong>특수 몬스터:</strong> 5웨이브마다 붉은 원으로 0.3초 예고한 뒤 거대 시험지가 낙하합니다. 기존 특수 몬스터가 살아 있으면 다음 출현은 건너뜁니다.</li><li>PC에서는 방향키 또는 WASD로 이동합니다.</li></ul>'));
+$('help').addEventListener('click',()=>showInfo('HOW TO PLAY','조작 방법','<ul><li><strong>이동:</strong> 화면 아무 곳에서나 손가락을 누르고 원하는 방향으로 드래그하세요. 떼면 멈춥니다.</li><li><strong>공격:</strong> 가장 가까운 몬스터에게 자동으로 분필을 던집니다.</li><li><strong>강화:</strong> 경험치를 모으면 레벨업에 도전합니다. 짝수 레벨로 올라갈 때는 퀴즈 없이 능력을 하나 선택하세요. 홀수 레벨로 올라갈 때는 전체 화학 문제를 무작위 순서로 풀고 요구된 문제를 모두 맞힌 후 능력을 선택합니다. 홀수 목표 레벨은 1문제를 맞히면 됩니다. 오답 후 다른 문제가 출제되며, 한 번의 도전에서 총 2회 틀리면 해당 필요 경험치를 소모하고 레벨업에 실패합니다. 강화는 이번 게임 내내 누적됩니다. 정답을 맞힌 퀴즈는 전체 문항을 모두 맞힐 때까지 다시 나오지 않습니다. 단, 오답 직후 남은 미정답 문항이 하나뿐이면 다른 복습 문항을 출제합니다. 레벨 5부터 황금빛 분필, 15부터 검붉은 분필, 20부터 캐릭터의 발광, 25부터 날개가 나타납니다. 레벨 10·15·20부터 필요 경험치는 기존의 2·3·4배로 증가합니다.</li><li><strong>목표:</strong> 체력이 남아 있는 동안 계속 플레이합니다. 몬스터 한 마리당 1점입니다.</li><li><strong>아이템:</strong> 필드 아이템은 자석, 구급상자, 폭탄 3종입니다. 자석은 필드의 모든 경험치 구슬을 끌어당깁니다. 폭탄은 주변 몬스터에게 범위 피해를 주며 5웨이브부터 5웨이브마다 강해집니다. 체력이 50 이하이면 근처에 구급상자가 생성되며, 획득하면 체력을 회복합니다. 피격 직후 1초 동안 추가 피해를 받지 않습니다. 레벨 10마다 부활 키트 1개를 획득하며, 체력이 0이 되면 자동으로 1개를 사용하여 최대 체력으로 부활합니다.</li><li><strong>난이도:</strong> 25초마다 웨이브가 진행되며, 웨이브와 영구 강화가 진행될수록 몬스터가 더 자주, 빠르게 등장합니다. 몬스터·보스·특수 몬스터의 체력은 기존 기준 대비 5웨이브부터 2배, 10웨이브부터 2.3배, 15웨이브부터 3배로 증가합니다.</li><li><strong>보스:</strong> 3웨이브마다 등장합니다. 일반 돌진, 3회 연속 지그재그 돌진, 붉은 원을 예고한 점프·지진 공격과 붉은 궤적을 예고한 사방 탄 공격을 합니다. 15웨이브부터 점프 착지와 일반·연속 돌진 시작 시 탄이 함께 퍼지는 혼합 공격도 등장합니다. 붉은 표시에서 벗어나거나 탄 사이로 피하세요.</li><li><strong>특수 몬스터:</strong> 5웨이브부터 붉은 원으로 예고한 뒤 거대 시험지가 낙하합니다. 여러 마리가 등장하는 웨이브에는 한 마리만 가까이 먼저 등장하고 나머지는 무작위 시간차와 위치로 등장합니다. 보스와 같은 점프·지진 공격 및 사방 탄 공격을 하며, 15웨이브부터 점프 착지 시 탄이 퍼집니다.</li><li>PC에서는 방향키 또는 WASD로 이동합니다.</li></ul>'));
 window.showGameInstallHelp=()=>showInfo('INSTALL','홈 화면에 설치','<ol><li><strong>갤럭시 Chrome:</strong> 메뉴(⋮) → 앱 설치 또는 홈 화면에 추가.</li><li><strong>아이폰 Safari:</strong> 공유 메뉴 → 홈 화면에 추가 → 웹 앱으로 열기(표시될 경우).</li><li>홈 화면 아이콘으로 실행한 뒤 인터넷 연결을 끄고 다시 실행되는지 확인하세요.</li></ol><div class="note">최초 접속에는 HTTPS 웹 호스팅과 인터넷이 필요합니다. 캐시가 유지되면 이후 오프라인으로 플레이할 수 있습니다. 브라우저 저장 공간이 삭제되면 다시 접속해야 합니다.</div>');
 $('closeInfo').addEventListener('click',()=>setMode('menu'));
 function updateHUD() {
@@ -433,8 +439,7 @@ function updateHUD() {
   $('xpBar').style.width=clamp(xp/xpNeed*100,0,100)+'%';
   $('wave').textContent=wave+1+' 웨이브';
   $('weaponInfo').textContent='분필 ×'+player.multi+' · 공격 '+Number(player.damage.toFixed(2))+' · 초당 '+Number(player.fireRate.toFixed(2))+'회';
-  $('buffInfo').textContent=Object.entries({attack:'공격 +50%',speed:'이동 +35%',shield:'보호'})
-    .filter(([id])=>activeBuff(id)).map(([id,label])=>label+' '+Math.ceil(buffs[id]-time)+'초').join(' · ');
+  $('buffInfo').textContent='';
 }
 function announce(message) {
   $('announcement').textContent=message;
@@ -500,6 +505,7 @@ function shuffle(values) {
 
 let questionDeck = [];
 let activeQuestion = null;
+let avoidWrongId = null;
 let questionAnswered = false;
 let quizRequired = 0, quizCorrect = 0, quizWrong = 0;
 const QUIZ_WRONG_LIMIT=2;
@@ -516,10 +522,11 @@ function nextQuestion() {
     runCorrect.clear(); questionDeck=[]; quizCycle++;
   }
   const eligible=q=>!runCorrect.has(q.id);
+  const previousId=avoidWrongId??activeQuestion?.id;
   function findPosition(avoidLast) {
     for(let i=questionDeck.length-1;i>=0;i--) {
       const q=questionDeck[i];
-      if(eligible(q)&&(!avoidLast||q.id!==activeQuestion?.id))return i;
+      if(eligible(q)&&(!avoidLast||q.id!==previousId))return i;
     }
     return -1;
   }
@@ -529,8 +536,15 @@ function nextQuestion() {
     questionDeck=shuffle(ALL_QUESTIONS.filter(eligible));
     pos=findPosition(true);
   }
-  if(pos<0)pos=findPosition(false);
-  const q=questionDeck.splice(pos,1)[0];
+  // If only the just-missed question remains unresolved, use a different
+  // mastered question once as review. Keep the missed question in the deck.
+  // This prevents immediately repeating a wrong question even at deck exhaustion.
+  let q;
+  if(pos<0&&avoidWrongId!==null) {
+    q=shuffle(ALL_QUESTIONS.filter(item=>item.id!==avoidWrongId&&runCorrect.has(item.id)))[0];
+  }
+  if(!q){if(pos<0)pos=findPosition(false);q=questionDeck.splice(pos,1)[0];}
+  avoidWrongId=null;
   const distractors=shuffle(q.distractors).slice(0,q.choiceCount-1);
   const options=[q.answer,...distractors];
   // Preserve random distractor selection, but present quantities in numeric order.
@@ -548,16 +562,16 @@ function updateQuizHeader() {
   $('quizLevel').textContent = '레벨 '+(level+1)+' 도전 · '+Math.min(quizRequired,quizCorrect+1)+'/'+quizRequired+' 문제 · 오답 '+quizWrong+'/'+QUIZ_WRONG_LIMIT+' · '+activeQuestion.title;
 }
 
-function showQuestion(retry=false) {
+function showQuestion() {
   document.activeElement?.blur?.();
-  if(!retry) activeQuestion = nextQuestion();
+  activeQuestion = nextQuestion();
   questionAnswered = false;
   setMode('quiz');
   updateQuizHeader();
   $('quizPrompt').textContent = activeQuestion.prompt;
   $('quizFeedback').textContent = '';
   $('quizNext').hidden = true;
-  $('quizNext').textContent = '다시 풀기';
+  $('quizNext').textContent = '다른 문제 풀기';
   $('quizChoices').replaceChildren();
   const presented=activeQuestion;
   for (const answer of activeQuestion.options) {
@@ -587,6 +601,7 @@ function answerQuestion(answer) {
     return;
   }
   quizWrong++;
+  avoidWrongId=activeQuestion.id;
   updateQuizHeader();
   const feedback='정답은 '+activeQuestion.answer+'입니다. '+activeQuestion.explanation;
   if(quizWrong>=QUIZ_WRONG_LIMIT) {
@@ -600,8 +615,8 @@ function answerQuestion(answer) {
     $('quizFeedback').textContent=feedback+' 오답 2회로 레벨업 기회가 사라졌습니다. 필요 경험치 '+xpNeed+'를 소모했으며 능력은 강화되지 않습니다.';
     $('quizNext').textContent='게임 계속하기';
   } else {
-    $('quizFeedback').textContent=feedback+' 한 번 더 틀리면 레벨업 기회가 사라집니다. 같은 문제에 다시 도전하세요.';
-    $('quizNext').textContent='다시 풀기';
+    $('quizFeedback').textContent=feedback+' 한 번 더 틀리면 레벨업 기회가 사라집니다. 다른 문제에 도전하세요.';
+    $('quizNext').textContent='다른 문제 풀기';
   }
   for (const button of $('quizChoices').children) {
     button.disabled = true;
@@ -620,7 +635,7 @@ $('quizNext').addEventListener('click',()=>{
     setMode('playing');
     updateHUD();
   } else {
-    showQuestion(true);
+    showQuestion();
   }
 });
 
@@ -704,32 +719,63 @@ function levelUp() {
 
 const ITEMS = [
   {id:'heal',label:'구급상자',color:'#f08685',shape:['01110','01110','11111','11111','01110','01110'],apply:()=>heal(Math.ceil(player.maxHp*.35))},
-  {id:'attack',label:'공격력 50% 강화',color:'#ffc96e',shape:['00110','01100','11110','00110','01100','01000'],apply:()=>activateBuff('attack',60)},
-  {id:'speed',label:'이동 속도 35% 강화',color:'#7fe8da',shape:['00100','01110','11011','00100','01110','11011'],apply:()=>activateBuff('speed',60)},
-  {id:'shield',label:'피해 면역',color:'#a9bbff',shape:['11111','11111','11011','11011','01110','00100'],apply:()=>activateBuff('shield',10)},
-  {id:'magnet',label:'경험치 자석',color:'#f2acd2',shape:['11011','11011','11011','11011','11111','01110'],apply:()=>gatherNearbyGems()}
+  {id:'magnet',label:'경험치 자석',color:'#f2acd2',shape:['11011','11011','11011','11011','11111','01110'],apply:()=>gatherAllGems()},
+  {id:'bomb',label:'폭탄',color:'#ffb56a',shape:['00011','00100','01110','11111','11111','01110'],apply:()=>detonateBomb()}
 ];
 let pickups = [];
 let itemClock = 12;
-let buffs = {attack:0,speed:0,shield:0};
 
 function heal(amount) {
   player.hp = Math.min(player.maxHp,player.hp+amount);
-}
-function activeBuff(id) {
-  return buffs[id]>time;
-}
-function activateBuff(id,seconds) {
-  // Collecting the same item refreshes its expiry. Effects use active play time.
-  buffs[id] = time+seconds;
 }
 function grantGem(gem) {
   if (gem.dead) return;
   xp += gem.value*(1+player.xpBonus);
   gem.dead = true;
 }
-function gatherNearbyGems() {
-  for (const gem of gems) if (dist(gem,player)<340) grantGem(gem);
+function gatherAllGems() {
+  // Mark the entire current field, even off-screen. XP is granted on arrival.
+  for (const gem of gems) if(!gem.dead&&gem.magnetTime===undefined) gem.magnetTime=rand(1.05,1.6);
+  effects.push({ring:true,x:player.x,y:player.y,r:48,life:.48,max:.48,color:'#f2acd2'});
+}
+function bombDamageFraction(waveNumber) {
+  const tier=Math.floor(Math.max(0,waveNumber)/5);
+  return tier<=6?.20+.05*tier:.50+.15*(1-Math.pow(2/3,tier-6));
+}
+function detonateBomb() {
+  const x=player.x,y=player.y,fraction=bombDamageFraction(waveNumberAt(time));
+  for(const enemy of enemies) {
+    if(!enemy.dead&&Math.hypot(enemy.x-x,enemy.y-y)<=BOMB_RADIUS+enemy.r) {
+      hurtEnemy(enemy,enemy.maxHp*fraction);
+    }
+  }
+  effects.push({ring:true,blast:true,x,y,r:BOMB_RADIUS,life:.56,max:.56,color:'#ffbb61'});
+  for(let i=0;i<36;i++) {
+    const a=i*TAU/36+rand(-.10,.10),speed=rand(80,155);
+    effects.push({x,y,vx:Math.cos(a)*speed,vy:Math.sin(a)*speed,life:rand(.25,.55),color:i%3?'#ffb055':'#fff2af'});
+  }
+}
+function updateGems(dt) {
+  for(const g of gems) {
+    if(g.dead)continue;
+    g.age+=dt;
+    const dx=player.x-g.x,dy=player.y-6-g.y,d=Math.hypot(dx,dy);
+    if(g.magnetTime!==undefined) {
+      const fraction=Math.min(1,dt/Math.max(dt,g.magnetTime));
+      g.x+=dx*fraction;g.y+=dy*fraction;g.magnetTime-=dt;
+      if(g.magnetTime<=1e-8||Math.hypot(player.x-g.x,player.y-6-g.y)<8)grantGem(g);
+    }else{
+      if(d<player.pickup&&d>0) {
+        const step=Math.min(d,Math.max(50,140-d*1.1)*dt);
+        g.x+=dx/d*step;g.y+=dy/d*step;
+      }
+      if(d<9)grantGem(g);
+    }
+  }
+  gems=gems.filter(g=>!g.dead&&(g.magnetTime!==undefined||g.age<110||dist(g,player)<player.pickup+10));
+  // Do not discard any magnetized gem during its flight.
+  let excess=Math.max(0,gems.length-350);
+  if(excess)gems=gems.filter(g=>{if(g.magnetTime!==undefined||excess<=0)return true;excess--;return false;});
 }
 function spawnItem() {
   if (pickups.filter(item=>!item.emergency).length>=7) return;
@@ -773,8 +819,7 @@ function updateItems(dt) {
     if (dist(item,player)>13) return true;
     const definition = ITEMS[item.kind];
     definition.apply();
-    const duration = {attack:60,speed:60,shield:10}[definition.id];
-    announce(definition.label+(duration ? ' · '+duration+'초' : ' 획득'));
+    announce(definition.label+' 획득');
     updateHUD();
     return false;
   });
@@ -799,7 +844,7 @@ function drawItem(item,x,y) {
 // Wave pressure increases even if the player never levels up. Build pressure
 // responds to permanent offensive power, but compresses it logarithmically:
 // upgrades still meaningfully improve the player's relative strength.
-// Short-lived field buffs deliberately do not factor into enemy scaling.
+// Permanent player upgrades retain the original difficulty calculation.
 function difficultyAt(elapsed,p=player) {
   const stage=Math.max(0,Math.floor((elapsed+1e-8)/WAVE_SECONDS));
   const direct=(p.damage/DIFFICULTY_DAMAGE_REFERENCE)*(p.fireRate/BASE_COMBAT.fireRate)*p.multi*
@@ -808,7 +853,7 @@ function difficultyAt(elapsed,p=player) {
   const power=Math.log2(Math.max(1,direct));
   const mobility=Math.max(0,p.speed/BASE_COMBAT.speed-1);
   const ramp=stage/(stage+5);
-  // Smooth, sublinear time scaling; no wave-triggered HP/spawn jumps.
+  // Keep the original smooth underlying time scaling; apply wave HP separately.
   const progress=Math.max(0,elapsed/WAVE_SECONDS);
   const growth=progress<=4?progress:4+3*Math.log1p((progress-4)/3);
   const smoothRamp=progress/(progress+5);
@@ -824,19 +869,32 @@ function difficultyAt(elapsed,p=player) {
     spawnRate:(elapsed>=180?1.3:1)*lateSpawn*spawnBoost*(.90+.13*growth+.008*growth*growth)*(1+.10*Math.min(power,12)+.04*mobility)*MONSTER_SPAWN_RATE_MULTIPLIER
   };
 }
+function waveNumberAt(elapsed) {return Math.max(1,Math.floor((elapsed+1e-8)/WAVE_SECONDS)+1);}
+function waveHealthFactor(waveNumber) {return waveNumber>=15?3:waveNumber>=10?2.3:waveNumber>=5?2:1;}
 function enemyStats(base,elapsed,boss,profile=difficultyAt(elapsed)) {
+  const originalHp=Math.round(base.hp*(boss?profile.bossHpMultiplier*0.5:profile.hpMultiplier)*(cowardMode?.5:1));
   return {
-    hp:Math.round(base.hp*(boss?profile.bossHpMultiplier*0.5:profile.hpMultiplier)*(cowardMode?.5:1)),
+    hp:Math.round(originalHp*waveHealthFactor(waveNumberAt(elapsed))),
+    originalHp,
     speed:base.speed*profile.speedMultiplier*MONSTER_WALK_SPEED_MULTIPLIER*(cowardMode?.5:1),
     damage:base.damage*profile.damageMultiplier
   };
 }
 function createEnemy(type,x,y,profile=difficultyAt(time)) {
   const base=MONSTERS[type];
-  const {hp,speed,damage}=enemyStats(base,time,!!(base.boss||base.special),profile);
+  const {hp,originalHp,speed,damage}=enemyStats(base,time,!!(base.boss||base.special),profile);
   return {type,x,y,hp,maxHp:hp,speed,baseSpeed:base.speed,damage,r:base.r,xp:base.xp,
     boss:!!base.boss,special:!!base.special,phase:rand(0,TAU),flash:0,turn:Math.random()<.5?1:-1,steer:0,style:base.style,
-    facing:1,dashState:'walk',dashTimer:1.4};
+    facing:1,dashState:'walk',dashTimer:1.4,originalHp,
+    ...(base.boss||base.special?{patternCooldown:rand(3.6,6.4),nextPattern:Math.random()<.5?'jump':'radial'}:{})};
+}
+function applyWaveHealth(enemy,waveNumber) {
+  if(enemy.dead||enemy.originalHp===undefined)return;
+  const nextMax=Math.round(enemy.originalHp*waveHealthFactor(waveNumber));
+  if(nextMax===enemy.maxHp)return;
+  // Preserve the existing fraction of health, not the raw loss or a full heal.
+  enemy.hp=enemy.hp/enemy.maxHp*nextMax;
+  enemy.maxHp=nextMax;
 }
 function hasSpecial() {return enemies.some(e=>e.special&&!e.dead);}
 function reservePrioritySlot(limit=MAX_ENEMIES){
@@ -870,39 +928,71 @@ function randomType() {
   return available[Math.floor(Math.random()*available.length)].index;
 }
 
-// Pick a free nearby landing position once. The warning never follows the player.
-function scheduleSpecialDrop(){
-  if(wave+1<16&&(specialDrops.length||hasSpecial()))return false;
-  const phase=rand(0,TAU), radius=MONSTERS[SPECIAL_TYPE].r*.72;
-  for (const distance of [26,32,38,46,58,72,88]) {
-    for(let i=0;i<24;i++){
+// Warning positions are locked once revealed. Later specials are queued, with
+// independent time/angle and a farther position relative to the player at reveal.
+function findSpecialLanding(near) {
+  const phase=rand(0,TAU),radius=MONSTERS[SPECIAL_TYPE].r*.72;
+  const distances=near?[26,32,38,46,58,72,88]:[rand(92,124),rand(125,157),rand(158,190),205];
+  for(const distance of distances) {
+    for(let i=0;i<24;i++) {
       const angle=phase+i*TAU/24;
       const x=player.x+Math.cos(angle)*distance,y=player.y+Math.sin(angle)*distance;
-      if(blocked(x,y,radius)||specialDrops.some(d=>Math.hypot(d.x-x,d.y-y)<radius*2))continue;
-      if(!reservePrioritySlot(MAX_ENEMIES-specialDrops.length))return false;
-      specialDrops.push({x,y,warnUntil:time+SPECIAL_WARNING,landAt:time+SPECIAL_WARNING+SPECIAL_FALL});
-      announce('특수 몬스터 낙하!');
-      return true;
+      if(blocked(x,y,radius)||specialDrops.some(d=>d.x!==undefined&&Math.hypot(d.x-x,d.y-y)<radius*2))continue;
+      if(enemies.some(e=>!e.dead&&(e.special||e.boss)&&Math.hypot(e.x-x,e.y-y)<radius+e.r+12))continue;
+      return {x,y};
     }
   }
-  return false;
+  return null;
+}
+function revealSpecialDrop(drop) {
+  const landing=findSpecialLanding(drop.near);
+  if(!landing)return false;
+  Object.assign(drop,landing,{warnUntil:time+SPECIAL_WARNING,landAt:time+SPECIAL_WARNING+SPECIAL_FALL});
+  announce('특수 몬스터 낙하!');
+  return true;
+}
+function scheduleSpecialDrop(near=true,delay=0){
+  if(wave+1<16&&(specialDrops.length||hasSpecial()))return false;
+  if(!reservePrioritySlot(MAX_ENEMIES-specialDrops.length))return false;
+  const drop={near,warnAt:time+delay,retry:0};
+  if(delay<=0&&!revealSpecialDrop(drop))drop.warnAt=time+.35;
+  specialDrops.push(drop);
+  return true;
+}
+function scheduleSpecialGroup(count) {
+  let delay=0;
+  scheduleSpecialDrop(true,0);
+  for(let i=1;i<count;i++){
+    delay+=rand(1.25,2.45);
+    scheduleSpecialDrop(false,delay);
+  }
 }
 function updateSpecialDrop(profile){
-  for(const specialDrop of specialDrops.filter(d=>time+1e-8>=d.landAt)){
-  const {x,y}=specialDrop;
-  specialDrops.splice(specialDrops.indexOf(specialDrop),1);
-  if((wave+1<16&&hasSpecial())||!reservePrioritySlot(MAX_ENEMIES-specialDrops.length))continue;
-  enemies.push(createEnemy(SPECIAL_TYPE,x,y,profile));
-  // Impact is visual only; the landed monster uses ordinary contact damage.
-  effects.push({ring:true,x,y,r:SPECIAL_RADIUS,life:.32,max:.32,color:'#dc4257'});
-  for(let i=0;i<12;i++){
-    const a=i*TAU/12;
-    effects.push({x,y,vx:Math.cos(a)*60,vy:Math.sin(a)*60,life:.27,color:i%2?'#e5985e':'#bb485f'});
-  }
+  for(const drop of [...specialDrops]){
+    if(drop.x===undefined) {
+      if(time+1e-8<drop.warnAt)continue;
+      if(!revealSpecialDrop(drop)){
+        if(++drop.retry>=10)specialDrops.splice(specialDrops.indexOf(drop),1);
+        else drop.warnAt=time+rand(.35,.6);
+      }
+      continue;
+    }
+    if(time+1e-8<drop.landAt)continue;
+    const {x,y}=drop;
+    specialDrops.splice(specialDrops.indexOf(drop),1);
+    if((wave+1<16&&hasSpecial())||!reservePrioritySlot(MAX_ENEMIES-specialDrops.length))continue;
+    enemies.push(createEnemy(SPECIAL_TYPE,x,y,profile));
+    // Arrival itself remains visual only, distinct from the subsequent jump attack.
+    effects.push({ring:true,x,y,r:SPECIAL_RADIUS,life:.32,max:.32,color:'#dc4257'});
+    for(let i=0;i<12;i++){
+      const a=i*TAU/12;
+      effects.push({x,y,vx:Math.cos(a)*60,vy:Math.sin(a)*60,life:.27,color:i%2?'#e5985e':'#bb485f'});
+    }
   }
 }
 function drawSpecialDrop(ox,oy){
   for(const specialDrop of specialDrops){
+  if(specialDrop.x===undefined)continue;
   const x=specialDrop.x-ox,y=specialDrop.y-oy;
   const falling=time>=specialDrop.warnUntil;
   ctx.save();
@@ -928,7 +1018,7 @@ function drawSpecialDrop(ox,oy){
 }
 function drawFallingSpecial(ox,oy){
   for(const specialDrop of specialDrops){
-  if(time<specialDrop.warnUntil)continue;
+  if(specialDrop.x===undefined||time<specialDrop.warnUntil)continue;
   const progress=clamp((time-specialDrop.warnUntil)/SPECIAL_FALL,0,1);
   const height=58*(1-progress*progress);
   drawMonster(ctx,{type:SPECIAL_TYPE,special:true,airborne:true,phase:0,flash:0},specialDrop.x-ox,specialDrop.y-oy-height,gameTick);
@@ -960,6 +1050,56 @@ function segmentDistance(point,x,y,dx,dy) {
   return Math.hypot(point.x-x-dx*fraction,point.y-y-dy*fraction);
 }
 
+function bossDashKind(enemy,elapsed=time) {
+  const kinds=waveNumberAt(elapsed)>=PATTERN.comboWave
+    ? ['normal','zigzag','normalRadial','zigzagRadial'] : ['normal','zigzag'];
+  return kinds[(enemy.dashSequenceIndex??0)%kinds.length];
+}
+function prepareBossDashLeg(enemy) {
+  const plan=enemy.dashPlan;
+  const dx=player.x-enemy.x,dy=player.y-enemy.y,distance=Math.hypot(dx,dy);
+  const aim=distance>1e-6?Math.atan2(dy,dx):Math.atan2(enemy.dashY||0,enemy.dashX||1);
+  // The first two legs flank opposite sides of the player's CURRENT location;
+  // the last leg is straight toward the newly sampled player position.
+  const flank=plan.zigzag&&plan.leg<plan.legs-1;
+  const direction=aim+(flank?plan.side*(plan.leg%2?-1:1)*ZIGZAG.angle:0);
+  enemy.dashX=Math.cos(direction);enemy.dashY=Math.sin(direction);
+  if(Math.abs(enemy.dashX)>.08)enemy.facing=Math.sign(enemy.dashX);
+  // Preserve normal dash duration/speed. For zigzag, shorten flanking legs
+  // so they can turn back toward the player instead of overshooting far away.
+  const speed=enemy.dashSpeed;
+  enemy.dashDuration=plan.zigzag
+    ? Math.min(flank?ZIGZAG.flankDuration:BOSS_CHARGE.dash,
+      Math.max(ZIGZAG.minimumDistance,flank?distance*.78:distance+enemy.r+8)/speed)
+    : BOSS_CHARGE.dash;
+  enemy.dashWarning=plan.radial?PATTERN.radialWarning:BOSS_CHARGE.windup;
+  enemy.dashTimer=enemy.dashWarning;
+  enemy.dashState='windup';
+  enemy.dashRays=plan.radial?radialDirections(rand(0,TAU)):null;
+  if(plan.radial)nextPatternAt=Math.max(nextPatternAt,time+enemy.dashWarning+enemy.dashDuration+.25);
+}
+function beginBossDash(enemy,kind=bossDashKind(enemy)) {
+  const zigzag=kind==='zigzag'||kind==='zigzagRadial';
+  const radial=kind==='normalRadial'||kind==='zigzagRadial';
+  if(radial&&(waveNumberAt(time)<PATTERN.comboWave||time<nextPatternAt))return false;
+  // Use the original unscaled pursuit reference for all charged legs.
+  const dashReference=enemy.baseSpeed===undefined?enemy.speed/MONSTER_WALK_SPEED_MULTIPLIER:enemy.baseSpeed*difficultyAt(time).speedMultiplier;
+  enemy.dashSpeed=Math.max(BOSS_CHARGE.speed,dashReference*2.5)*(cowardMode?.5:1);
+  enemy.dashPlan={kind,zigzag,radial,leg:0,legs:zigzag?ZIGZAG.legs:1,side:enemy.turn===-1?-1:1};
+  enemy.dashSequenceIndex=(enemy.dashSequenceIndex??0)+1;
+  prepareBossDashLeg(enemy);
+  return true;
+}
+function finishBossDashLeg(enemy) {
+  const plan=enemy.dashPlan;
+  if(plan&&plan.leg+1<plan.legs) {
+    plan.leg++;
+    prepareBossDashLeg(enemy);
+    return;
+  }
+  enemy.dashPlan=null;enemy.dashRays=null;
+  enemy.dashState='recovery';enemy.dashTimer=BOSS_CHARGE.recovery;
+}
 function dashBoss(enemy,dt) {
   const beforeX=enemy.x,beforeY=enemy.y;
   const duration=Math.min(dt,enemy.dashTimer);
@@ -973,10 +1113,7 @@ function dashBoss(enemy,dt) {
     enemy.x=x;enemy.y=y;
   }
   enemy.dashTimer-=duration;
-  if(braked||enemy.dashTimer<=1e-7) {
-    enemy.dashState='recovery';
-    enemy.dashTimer=BOSS_CHARGE.recovery;
-  }
+  if(braked||enemy.dashTimer<=1e-7)finishBossDashLeg(enemy);
   return segmentDistance(player,beforeX,beforeY,enemy.x-beforeX,enemy.y-beforeY);
 }
 
@@ -986,7 +1123,13 @@ function moveBoss(enemy,dt) {
     enemy.dashTimer-=dt;
     if(enemy.dashTimer<=1e-7) {
       enemy.dashState='dash';
-      enemy.dashTimer=BOSS_CHARGE.dash;
+      enemy.dashTimer=enemy.dashDuration??BOSS_CHARGE.dash;
+      // Fire from the stationary, pre-announced origin exactly when charging
+      // begins. Each zigzag leg has a separate accurate radial telegraph.
+      if(enemy.dashRays){
+        fireEnemyRadial(enemy,{x:enemy.x,y:enemy.y,rays:enemy.dashRays});
+        enemy.dashRays=null;
+      }
     }
     return distance;
   }
@@ -1000,23 +1143,14 @@ function moveBoss(enemy,dt) {
     return distance;
   }
   enemy.dashTimer=Math.max(0,(enemy.dashTimer??BOSS_CHARGE.cooldown)-dt);
-  if (enemy.dashTimer===0 && distance>enemy.r+8 && distance<BOSS_CHARGE.reach) {
-    enemy.dashState='windup';
-    // Use the unscaled pursuit reference for the original high-wave dash speed.
-    const dashReference=enemy.baseSpeed===undefined?enemy.speed/MONSTER_WALK_SPEED_MULTIPLIER:enemy.baseSpeed*difficultyAt(time).speedMultiplier;
-    enemy.dashSpeed=Math.max(BOSS_CHARGE.speed,dashReference*2.5)*(cowardMode?.5:1);
-    enemy.dashX=(player.x-enemy.x)/distance;
-    enemy.dashY=(player.y-enemy.y)/distance;
-    enemy.dashTimer=BOSS_CHARGE.windup;
-    return distance;
-  }
+  if(enemy.dashTimer===0&&distance>enemy.r+8&&distance<BOSS_CHARGE.reach&&beginBossDash(enemy))return distance;
   return followEnemy(enemy,dt);
 }
 
 function drawBossLane(enemy,x,y) {
-  if(enemy.dashState!=='windup') return;
-  const length=(enemy.dashSpeed||BOSS_CHARGE.speed)*BOSS_CHARGE.dash;
-  const progress=1-enemy.dashTimer/BOSS_CHARGE.windup;
+  if(enemy.dashState!=='windup'||enemy.dead) return;
+  const length=(enemy.dashSpeed||BOSS_CHARGE.speed)*(enemy.dashDuration??BOSS_CHARGE.dash);
+  const progress=clamp(1-enemy.dashTimer/(enemy.dashWarning??BOSS_CHARGE.windup),0,1);
   ctx.save();
   ctx.lineCap='butt';
   ctx.lineWidth=enemy.r*1.4;
@@ -1027,6 +1161,139 @@ function drawBossLane(enemy,x,y) {
   ctx.setLineDash([5,4]);
   ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+enemy.dashX*length,y+enemy.dashY*length);ctx.stroke();
   ctx.restore();
+  if(enemy.dashRays)drawRadialLanes(enemy.dashRays,x,y);
+}
+
+// All incoming attacks use the same invulnerability and revival rules as contact.
+function damagePlayer(amount) {
+  if(mode!=='playing'||player.inv>0)return false;
+  player.hp=Math.max(0,player.hp-amount);
+  player.inv=player.recoveryTime;
+  effects.push({x:player.x,y:player.y-14,vx:0,vy:-27,life:.48,text:'-'+Math.round(amount),color:'#ff9690'});
+  if(player.hp<=0) {
+    if(player.reviveKits>0){player.reviveKits--;player.hp=player.maxHp;player.inv=1;announce('부활!');updateHUD();}
+    else {endGame();return true;}
+  }
+  ensureEmergencyMedkit();
+  return true;
+}
+function chooseJumpTarget(enemy) {
+  const radius=enemy.r*.72;
+  if(!blocked(player.x,player.y,radius))return {x:player.x,y:player.y};
+  const phase=rand(0,TAU);
+  for(const distance of [10,18,28,38,48]){
+    for(let i=0;i<16;i++){
+      const angle=phase+i*TAU/16,x=player.x+Math.cos(angle)*distance,y=player.y+Math.sin(angle)*distance;
+      if(!blocked(x,y,radius))return {x,y};
+    }
+  }
+  return null;
+}
+function radialDirections(angle) {
+  return Array.from({length:PATTERN.projectileCount},(_,i)=>{
+    const a=angle+i*TAU/PATTERN.projectileCount;return {dx:Math.cos(a),dy:Math.sin(a)};
+  });
+}
+function startEnemyPattern(enemy,kind) {
+  if(kind==='jump'){
+    const target=chooseJumpTarget(enemy);
+    if(!target)return false;
+    const combo=waveNumberAt(time+PATTERN.jumpWarning+PATTERN.jumpFlight)>=PATTERN.comboWave;
+    enemy.pattern={kind,state:'warning',elapsed:0,fromX:enemy.x,fromY:enemy.y,x:target.x,y:target.y,
+      rays:combo?radialDirections(rand(0,TAU)):null};
+  }else{
+    enemy.pattern={kind:'radial',state:'warning',elapsed:0,x:enemy.x,y:enemy.y,rays:radialDirections(rand(0,TAU))};
+  }
+  enemy.nextPattern=kind==='jump'?'radial':'jump';
+  // Prevent new simultaneous telegraphs from a cluster of priority monsters.
+  nextPatternAt=time+2.0;
+  return true;
+}
+function fireEnemyRadial(enemy,pattern) {
+  const damage=Math.min(enemy.damage*.5,player.maxHp*.18);
+  for(const ray of pattern.rays){
+    enemyProjectiles.push({x:pattern.x,y:pattern.y,vx:ray.dx*PATTERN.projectileSpeed,vy:ray.dy*PATTERN.projectileSpeed,
+      distance:PATTERN.projectileRange,damage});
+  }
+}
+function finishEnemyPattern(enemy) {
+  enemy.pattern=null;enemy.jumpHeight=0;
+  enemy.patternCooldown=rand(5.0,7.5);
+  if(enemy.boss)enemy.dashTimer=Math.max(enemy.dashTimer??0,.85);
+}
+function updateEnemyPattern(enemy,dt) {
+  const p=enemy.pattern;
+  p.elapsed+=dt;
+  if(p.kind==='radial'){
+    if(p.elapsed+1e-8>=PATTERN.radialWarning){fireEnemyRadial(enemy,p);finishEnemyPattern(enemy);}
+    return;
+  }
+  if(p.elapsed+1e-8<PATTERN.jumpWarning)return;
+  p.state='airborne';
+  const progress=clamp((p.elapsed-PATTERN.jumpWarning)/PATTERN.jumpFlight,0,1);
+  enemy.x=p.fromX+(p.x-p.fromX)*progress;enemy.y=p.fromY+(p.y-p.fromY)*progress;
+  enemy.jumpHeight=49*Math.sin(Math.PI*progress);
+  if(progress<1-1e-8)return;
+  enemy.x=p.x;enemy.y=p.y;
+  effects.push({ring:true,blast:true,x:p.x,y:p.y,r:PATTERN.jumpRadius,life:.46,max:.46,color:'#e74c5e'});
+  for(let i=0;i<16;i++){
+    const a=i*TAU/16;
+    effects.push({x:p.x,y:p.y,vx:Math.cos(a)*90,vy:Math.sin(a)*90,life:.34,color:i%2?'#f8c290':'#bf4758'});
+  }
+  if(dist(enemy,player)<=PATTERN.jumpRadius+6)damagePlayer(Math.min(enemy.damage*.8,player.maxHp*.30));
+  if(p.rays&&mode==='playing')fireEnemyRadial(enemy,p);
+  finishEnemyPattern(enemy);
+}
+function movePriorityEnemy(enemy,dt) {
+  if(enemy.pattern){updateEnemyPattern(enemy,dt);return Infinity;}
+  // Pattern timers only count active game time, and never interrupt a committed dash.
+  enemy.patternCooldown=Math.max(0,(enemy.patternCooldown??4)-dt);
+  if(enemy.patternCooldown<=0&&time>=nextPatternAt&&dist(enemy,player)<=145&&
+      (!enemy.boss||!enemy.dashState||enemy.dashState==='walk')&&startEnemyPattern(enemy,enemy.nextPattern||'jump'))return Infinity;
+  return enemy.boss?moveBoss(enemy,dt):followEnemy(enemy,dt);
+}
+function updateEnemyProjectiles(dt) {
+  const active=[];
+  for(const b of enemyProjectiles){
+    const step=Math.min(dt,b.distance/PATTERN.projectileSpeed),dx=b.vx*step,dy=b.vy*step;
+    if(step<=0)continue;
+    if(segmentDistance(player,b.x,b.y,dx,dy)<=PATTERN.projectileRadius+6){
+      damagePlayer(b.damage);
+      if(mode!=='playing')break;
+      continue;
+    }
+    b.x+=dx;b.y+=dy;b.distance-=PATTERN.projectileSpeed*step;
+    if(b.distance>1e-8)active.push(b);
+  }
+  enemyProjectiles=active;
+}
+function drawRadialLanes(rays,x,y) {
+  ctx.save();
+  ctx.strokeStyle='#d62b48aa';ctx.lineWidth=7;ctx.lineCap='round';
+  for(const r of rays){ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+r.dx*PATTERN.projectileRange,y+r.dy*PATTERN.projectileRange);ctx.stroke();}
+  ctx.strokeStyle='#8d1633';ctx.lineWidth=1.4;ctx.setLineDash([5,4]);
+  for(const r of rays){ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+r.dx*PATTERN.projectileRange,y+r.dy*PATTERN.projectileRange);ctx.stroke();}
+  ctx.restore();
+}
+function drawEnemyPattern(enemy,ox,oy) {
+  const p=enemy.pattern;
+  if(!p||enemy.dead)return;
+  const x=p.x-ox,y=p.y-oy;
+  ctx.save();
+  if(p.kind==='jump'){
+    ctx.fillStyle='#ec39564b';ctx.strokeStyle='#b81e40';ctx.lineWidth=2;
+    ctx.beginPath();ctx.arc(x,y,PATTERN.jumpRadius,0,TAU);ctx.fill();ctx.stroke();
+    ctx.strokeStyle='#fff0d7';ctx.lineWidth=1.6;ctx.beginPath();
+    ctx.arc(x,y,PATTERN.jumpRadius-3,0,TAU*clamp(p.elapsed/(PATTERN.jumpWarning+PATTERN.jumpFlight),0,1));ctx.stroke();
+  }
+  if(p.rays&&(p.kind!=='jump'||p.elapsed>=PATTERN.jumpWarning+PATTERN.jumpFlight-PATTERN.comboJumpRayWarning))drawRadialLanes(p.rays,x,y);
+  ctx.restore();
+}
+function drawEnemyProjectile(b,ox,oy) {
+  const x=b.x-ox,y=b.y-oy;
+  ellipse(ctx,x,y,5.2,5.2,'#8d223ccc');
+  ellipse(ctx,x,y,3.6,3.6,'#ff5564');
+  ellipse(ctx,x-1,y-1,1.4,1.4,'#fff1c9');
 }
 
 function hurtEnemy(enemy,amount) {
@@ -1050,12 +1317,11 @@ function shoot(volleys=1) {
   const targets=enemies.filter(enemy=>!enemy.dead&&dist(enemy,player)<player.range)
     .sort((a,b)=>dist(a,player)-dist(b,player));
   if (!targets.length) return false;
-  const attackMultiplier=activeBuff('attack') ? 1.5 : 1;
   const speed=player.boltSpeed;
   for (let volley=0;volley<volleys;volley++) {
     player.volleys++;
     const critical=player.critical>0 && player.volleys%3===0;
-    const damage=player.damage*attackMultiplier*(critical ? 1+player.critical : 1);
+    const damage=player.damage*(critical ? 1+player.critical : 1);
     for (let i=0;i<player.multi;i++) {
       const targetIndex=i%targets.length;
       const target=targets[targetIndex];
@@ -1063,7 +1329,7 @@ function shoot(volleys=1) {
       const count=1+Math.floor((player.multi-1-targetIndex)/targets.length);
       const side=lane%2 ? 1 : -1;
       const spread=lane===0 ? 0 : side*Math.ceil(lane/2)/Math.max(1,Math.ceil((count-1)/2));
-      const aim=Math.atan2(target.y+1-player.y,target.x-player.x);
+      const aim=Math.atan2(target.y+1-(target.jumpHeight||0)-player.y,target.x-player.x);
       const direction=aim+spread*Math.min(.82,.10+.034*count);
       const offset=spread*Math.min(12,1.2*count);
       bullets.push({
@@ -1083,7 +1349,8 @@ function createHitGrid() {
     if (enemy.dead) continue;
     const radius=enemy.r+3;
     const x0=Math.floor((enemy.x-radius)/HIT_CELL),x1=Math.floor((enemy.x+radius)/HIT_CELL);
-    const y0=Math.floor((enemy.y-7-radius)/HIT_CELL),y1=Math.floor((enemy.y-7+radius)/HIT_CELL);
+    const y=enemy.y-7-(enemy.jumpHeight||0);
+    const y0=Math.floor((y-radius)/HIT_CELL),y1=Math.floor((y+radius)/HIT_CELL);
     for (let y=y0;y<=y1;y++) for(let x=x0;x<=x1;x++) {
       const key=x+','+y;
       if (!grid.has(key)) grid.set(key,[]);
@@ -1119,7 +1386,7 @@ function updateBullets(dt) {
     let contacts=null;
     for (const enemy of candidates) {
       if (enemy.dead||bullet.hit?.has(enemy)) continue;
-      const x=enemy.x-bullet.x,y=enemy.y-7-bullet.y,radius=enemy.r+3;
+      const x=enemy.x-bullet.x,y=enemy.y-7-(enemy.jumpHeight||0)-bullet.y,radius=enemy.r+3;
       if(x<Math.min(0,dx)-radius||x>Math.max(0,dx)+radius||
          y<Math.min(0,dy)-radius||y>Math.max(0,dy)+radius) continue;
       const projection=clamp((x*dx+y*dy)/stepSquared,0,1);
@@ -1159,7 +1426,7 @@ function update(dt){
  player.previousX=player.x;player.previousY=player.y;
  previousWalk=walk;previousStride=stride;
  const magnitude=inputDirection();
- const speed=player.speed*(activeBuff('speed')?1.35:1);
+ const speed=player.speed;
  if(magnitude>.02) {
    if(Math.abs(input.x)>.06) player.face=input.x>0?1:-1;
    moveEntity(player,input.x*speed*dt,input.y*speed*dt,6);
@@ -1169,7 +1436,12 @@ function update(dt){
  const gait=traveled>0 ? Math.min(1,traveled/(dt*55)) : 0;
  stride+=(gait-stride)*(1-Math.exp(-dt*15));
  const nextWave=Math.floor((time+1e-8)/WAVE_SECONDS);
- if (nextWave!==wave) {wave=nextWave;announce((wave+1)+' 웨이브 · 몬스터 강화!');}
+ if (nextWave!==wave) {
+   const previousFactor=waveHealthFactor(wave+1);
+   wave=nextWave;
+   if(previousFactor!==waveHealthFactor(wave+1))for(const enemy of enemies)applyWaveHealth(enemy,wave+1);
+   announce((wave+1)+' 웨이브 · 몬스터 강화!');
+ }
  const difficulty=difficultyAt(time);
  if (wave+1>=nextSpecialWave) {
    // Consume this scheduled wave regardless of whether a special is alive.
@@ -1177,7 +1449,7 @@ function update(dt){
    const interval=SPECIAL_WAVE_INTERVAL;
    nextSpecialWave=wave+1>=15?wave+2:(Math.floor((wave+1)/interval)+1)*interval;
    const count=wave+1>=31?4:wave+1>=26?3:wave+1>=20?2:1;
-   for(let i=0;i<count;i++)scheduleSpecialDrop();
+   scheduleSpecialGroup(count);
  }
  updateSpecialDrop(difficulty);
  if (wave+1>=nextBossWave) {
@@ -1210,27 +1482,20 @@ function update(dt){
    if (e.dead) continue;
    e.flash=Math.max(0,e.flash-dt);
    // Update ordinary walking speed even for monsters already on the field.
-   // HP and damage are fixed at spawn, and a committed boss dash keeps its vector and speed.
+   // Original spawn HP is preserved except for explicit wave health thresholds.
    if (e.baseSpeed!==undefined) e.speed=e.baseSpeed*difficulty.speedMultiplier*MONSTER_WALK_SPEED_MULTIPLIER*(cowardMode?.5:1);
-   const d=e.boss?moveBoss(e,dt):followEnemy(e,dt);
-   if (d<e.r+6 && player.inv<=0 && !activeBuff('shield')) {
-     const damage=e.damage;
-     player.hp=Math.max(0,player.hp-damage);
-     player.inv=player.recoveryTime;
-     effects.push({x:player.x,y:player.y-14,vx:0,vy:-27,life:.48,text:'-'+Math.round(damage),color:'#ff9690'});
-     if (player.hp<=0) {
-       if(player.reviveKits>0){player.reviveKits--;player.hp=player.maxHp;player.inv=1;announce('부활!');updateHUD();}
-       else {endGame();return;}
-     }
-     ensureEmergencyMedkit();
-   }
+   const d=e.boss||e.special?movePriorityEnemy(e,dt):followEnemy(e,dt);
+   if(mode!=='playing')return;
+   if(d<e.r+6)damagePlayer(e.damage);
+   if(mode!=='playing')return;
  }
+ updateEnemyProjectiles(dt);
+ if(mode!=='playing')return;
  // Separate crowds slightly so each sprite stays legible.
  for(let i=0;i<enemies.length;i++){const a=enemies[i];if(a.dead||a.boss||a.special)continue;for(let j=i+1;j<enemies.length;j++){const b=enemies[j];if(b.dead||b.boss||b.special)continue;const dx=b.x-a.x,dy=b.y-a.y,d2=dx*dx+dy*dy,min=(a.r+b.r)*.73;if(d2>0.01&&d2<min*min){const d=Math.sqrt(d2),f=(min-d)*.12/d;moveEntity(a,-dx*f,-dy*f,a.r*.72);moveEntity(b,dx*f,dy*f,b.r*.72);}}}
  updateBullets(dt);
  enemies=enemies.filter(enemy=>!enemy.dead&&(enemy.special||dist(enemy,player)<1200));
- for(const g of gems){g.age+=dt;const dx=player.x-g.x,dy=player.y-6-g.y,d=Math.hypot(dx,dy);if(d<player.pickup){const s=Math.min(d,Math.max(50,140-d*1.1)*dt);if(d>0){g.x+=dx/d*s;g.y+=dy/d*s;}}if(d<9)grantGem(g);}
- gems=gems.filter(g=>!g.dead&&(g.age<110||dist(g,player)<player.pickup+10));if(gems.length>350)gems.splice(0,gems.length-350);
+ updateGems(dt);
  for(const fx of effects){fx.life-=dt;if(!fx.ring){fx.x+=fx.vx*dt;fx.y+=fx.vy*dt;}}effects=effects.filter(f=>f.life>0);
  if(xp>=xpNeed)levelUp();if(time-lastHud>.10){lastHud=time;updateHUD();}
 }
@@ -1314,11 +1579,21 @@ function render(t,blend=1) {
  for (const item of pickups) if (item.x>=ox-10&&item.x<=ox+W+10&&item.y>=oy-10&&item.y<=oy+H+18) {
    drawItem(item,Math.round(item.x-ox),Math.round(item.y-oy));
  }
- for(const g of gems)if(g.x>ox-9&&g.x<ox+W+9&&g.y>oy-9&&g.y<oy+H+9)drawDiamond(Math.round(g.x-ox),Math.round(g.y-oy),g.value);
+ for(const g of gems)if(g.x>ox-14&&g.x<ox+W+14&&g.y>oy-14&&g.y<oy+H+14){
+   const x=g.x-ox,y=g.y-oy;
+   if(g.magnetTime!==undefined){
+     const a=Math.atan2(player.y-6-g.y,player.x-g.x);
+     ctx.save();ctx.strokeStyle='#d8fff2bb';ctx.lineWidth=2;ctx.beginPath();ctx.moveTo(x-Math.cos(a)*11,y-Math.sin(a)*11);ctx.lineTo(x,y);ctx.stroke();ctx.restore();
+   }
+   drawDiamond(Math.round(x),Math.round(y),g.value);
+ }
  drawSpecialDrop(ox,oy);
  const px=W/2,py=H/2;
  const inView=enemies.filter(e=>e.x>ox-34&&e.x<ox+W+34&&e.y>oy-38&&e.y<oy+H+45);
- for(const enemy of enemies) if(enemy.boss) drawBossLane(enemy,enemy.x-ox,enemy.y-oy);
+ for(const enemy of enemies){
+   if(enemy.boss)drawBossLane(enemy,enemy.x-ox,enemy.y-oy);
+   drawEnemyPattern(enemy,ox,oy);
+ }
  const entities=inView.concat([player]).sort((a,b)=>(a===player?camera.y:a.y)-(b===player?camera.y:b.y));
  for(const entity of entities) {
    if(entity===player) {
@@ -1328,16 +1603,27 @@ function render(t,blend=1) {
      spriteStudent(ctx,px,py,character,phase,player.face,1,Math.min(.33,player.inv*.6),strength);
      pixel(ctx,px-4,py-30,8,2,'#83bc68');
      pixel(ctx,px-2,py-28,4,1,'#83bc68');
-   } else drawMonster(ctx,entity,entity.x-ox,entity.y-oy,gameTick);
+   } else if(entity.jumpHeight>0){
+     ellipse(ctx,entity.x-ox,entity.y-oy,entity.r,5,'#243a5266');
+     drawMonster(ctx,{...entity,airborne:true},entity.x-ox,entity.y-oy-entity.jumpHeight,gameTick);
+   }else drawMonster(ctx,entity,entity.x-ox,entity.y-oy,gameTick);
  }
  drawFallingSpecial(ox,oy);
+ for(const b of enemyProjectiles)if(b.x>=ox-8&&b.x<=ox+W+8&&b.y>=oy-8&&b.y<=oy+H+8)drawEnemyProjectile(b,ox,oy);
  for(const bullet of bullets) {
    const x=bullet.x-ox,y=bullet.y-oy;
    if(x<-7||x>W+7||y<-7||y>H+7) continue;
    drawChalk(ctx,bullet,x,y);
  }
  for(const enemy of inView) drawMonsterSpeech(ctx,enemy,enemy.x-ox,enemy.y-oy,gameTick);
- for(const fx of effects){if(fx.ring){ctx.save();ctx.globalAlpha=fx.life/fx.max;ctx.strokeStyle=fx.color;ctx.lineWidth=2;ctx.beginPath();ctx.arc(fx.x-ox,fx.y-oy,fx.r*(1.06-fx.life/fx.max*.08),0,TAU);ctx.stroke();ctx.restore();}else if(fx.text){ctx.font='bold 9px system-ui,sans-serif';ctx.textAlign='center';ctx.fillStyle=fx.color;ctx.fillText(fx.text,fx.x-ox,fx.y-oy);}else pixel(ctx,fx.x-ox,fx.y-oy,2,2,fx.color);}
+ for(const fx of effects){if(fx.ring){ctx.save();ctx.globalAlpha=fx.life/fx.max;
+     ctx.strokeStyle=fx.color;ctx.lineWidth=2;
+     if(fx.blast){
+       const progress=1-fx.life/fx.max;
+       ctx.beginPath();ctx.arc(fx.x-ox,fx.y-oy,fx.r*(.2+.8*Math.sqrt(progress)),0,TAU);
+       ctx.fillStyle=fx.color;ctx.globalAlpha*=.25;ctx.fill();ctx.globalAlpha=fx.life/fx.max;ctx.stroke();
+     }
+     ctx.beginPath();ctx.arc(fx.x-ox,fx.y-oy,fx.r*(1.06-fx.life/fx.max*.08),0,TAU);ctx.stroke();ctx.restore();}else if(fx.text){ctx.font='bold 9px system-ui,sans-serif';ctx.textAlign='center';ctx.fillStyle=fx.color;ctx.fillText(fx.text,fx.x-ox,fx.y-oy);}else pixel(ctx,fx.x-ox,fx.y-oy,2,2,fx.color);}
  // Indicators for out-of-view bosses.
  for(const e of enemies)if((e.boss||e.special)&&(e.x<ox||e.x>ox+W||e.y<oy||e.y>oy+H)){const a=Math.atan2(e.y-player.y,e.x-player.x),s=Math.min((W/2-12)/Math.max(Math.abs(Math.cos(a)),.001),(H/2-34)/Math.max(Math.abs(Math.sin(a)),.001));const x=W/2+Math.cos(a)*s,y=H/2+Math.sin(a)*s;ctx.fillStyle=e.special?'#d95060':'#f6ba70';ctx.beginPath();ctx.moveTo(x+Math.cos(a)*5,y+Math.sin(a)*5);ctx.lineTo(x+Math.cos(a+2.5)*5,y+Math.sin(a+2.5)*5);ctx.lineTo(x+Math.cos(a-2.5)*5,y+Math.sin(a-2.5)*5);ctx.closePath();ctx.fill();}
  if(pointer!==null&&mode==='playing'){const rect=canvas.getBoundingClientRect(),x=(joy.x-rect.left)*W/(cssW||1),y=(joy.y-rect.top)*H/(cssH||1);ellipse(ctx,x,y,21,21,'#15233b55');ctx.lineWidth=1;ctx.strokeStyle='#eff4d1a2';ctx.beginPath();ctx.arc(x,y,21,0,TAU);ctx.stroke();ellipse(ctx,x+joy.dx*14,y+joy.dy*14,8,8,'#d8efb993');}

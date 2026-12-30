@@ -25,8 +25,15 @@ const MONSTERS = [
 
 const BOSS_ROTATION=[11,12,13];
 const SPECIAL_TYPE=MONSTERS.findIndex(m=>m.special);
+// Each distinct existing sprite is represented once. The giant smartphone,
+// car and TV entries replace their ordinary duplicate in the variant pool.
+const SPECIAL_VARIANT_TYPES=Object.freeze([...new Map(MONSTERS.map((species,index)=>[species.draw,index])).values()]);
+function specialMonsterName(type){
+  const name=MONSTERS[type].name;
+  return name.startsWith('거대 ')?name:'거대 '+name;
+}
 const MONSTER_INK='#354460';
-const BOSS_CHARGE={windup:.3,dash:.68,speed:202,reach:150,recovery:.58,cooldown:3.25};
+const BOSS_CHARGE={windup:.85,dash:.68,speed:202,reach:150,recovery:.58,cooldown:3.25};
 const SPEECH_FONT='700 10px "City Signs", "Noto Sans KR", "Noto Sans CJK KR", system-ui, sans-serif';
 
 function monsterEye(p,x,y) {
@@ -170,7 +177,7 @@ function examMonster(p) {
 function drawMonster(c,e,x,y,t) {
   const species=MONSTERS[e.type];
   if (!species) return;
-  const special=!!species.special;
+  const special=!!(e.special||species.special);
   const scale=special ? 1.8 : e.boss ? (e.type===11 ? 2.05 : 1.75) : 1;
   const bob=e.dashState==='windup' ? 0 : Math.sin(t*7+e.phase)*.9;
   c.save();
@@ -198,7 +205,7 @@ function drawMonster(c,e,x,y,t) {
       c.fillRect(px,py,w,h);
     }
   };
-  species.draw(paint,t,e.boss);
+  species.draw(paint,t,e.boss||special);
   c.restore();
   if((e.boss||special)&&!e.airborne) {
     const ratio=Math.max(0,Math.min(1,e.hp/e.maxHp));
@@ -217,7 +224,7 @@ function monsterSpeech(enemy,elapsed) {
 function drawMonsterSpeech(c,enemy,x,y,elapsed) {
   const message=monsterSpeech(enemy,elapsed);
   if (!message) return;
-  const yp=y-29;
+  const yp=y-(enemy.special?70:29);
   c.save();
   c.font=SPEECH_FONT;
   c.textAlign='center';c.textBaseline='middle';

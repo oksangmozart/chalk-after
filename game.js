@@ -339,7 +339,7 @@ function experienceNeeded(currentLevel){
 }
 function quizzesNeeded(targetLevel){return targetLevel%2===0?0:1;}
 let time=0, kills=0, level=1, xp=0, xpNeed=experienceNeeded(1);
-const WAVE_SECONDS=25, BOSS_WAVE_INTERVAL=3, SPECIAL_WAVE_INTERVAL=5;
+const WAVE_SECONDS=25, BOSS_WAVE_INTERVAL=3, SPECIAL_WAVE_INTERVAL=5, BOSS_END_WAVE=16;
 // Only ordinary pursuit speed is reduced; preserve the former boss-dash calculation.
 const MONSTER_WALK_SPEED_MULTIPLIER=2/3;
 // Scale ordinary monster arrivals only, without changing scheduled bosses/specials.
@@ -353,6 +353,7 @@ const DIFFICULTY_RANGE_REFERENCE=180, DIFFICULTY_DAMAGE_REFERENCE=9;
 let spawnClock=0,shotClock=0,nextBossWave=BOSS_WAVE_INTERVAL,wave=0;
 let nextSpecialWave=SPECIAL_WAVE_INTERVAL,specialDrops=[];
 const BOMB_RADIUS=86;
+const FIELD_ITEM_LIMIT=3;
 const PATTERN=Object.freeze({jumpWarning:.95,jumpFlight:.55,jumpRadius:35,radialWarning:.5,
   projectileCount:8,projectileSpeed:216,projectileRange:174,projectileRadius:3.5,
   comboWave:15,comboRadialWarning:.3});
@@ -363,7 +364,7 @@ const keys=new Set();let pointer=null,joy={x:0,y:0,dx:0,dy:0},input={x:0,y:0};
 function clearInput(){keys.clear();pointer=null;joy.dx=joy.dy=0;input.x=input.y=0;}
 function newPlayer() {
   return {
-    x:160,y:213,previousX:160,previousY:213,hp:100,maxHp:100,reviveKits:0,speed:BASE_COMBAT.speed,damage:BASE_COMBAT.damage,fireRate:BASE_COMBAT.fireRate,multi:1,
+    x:160,y:213,previousX:160,previousY:213,hp:100,maxHp:100,reviveKits:0,fieldItems:[0,0,0],speed:BASE_COMBAT.speed,damage:BASE_COMBAT.damage,fireRate:BASE_COMBAT.fireRate,multi:1,
     range:BASE_COMBAT.range,pickup:42,armor:0,aura:0,regen:0,inv:0,face:1,weaponLv:1,
     boltSpeed:BASE_COMBAT.boltSpeed,pierce:0,critical:0,volleys:0,onKillHeal:0,xpBonus:0,recoveryTime:1
   };
@@ -378,6 +379,8 @@ function reset() {
   nextSpecialWave=SPECIAL_WAVE_INTERVAL;specialDrops=[];
   walk=0;stride=0;previousWalk=0;previousStride=0;lastHud=0;gameTick=0;announceUntil=0;growthUntil=0;
   $('growthNotice').hidden=true;
+  updateHealthVignette();
+  updateFieldInventoryHUD();
   questionDeck=shuffle(ALL_QUESTIONS); runCorrect.clear(); quizCycle=0; activeQuestion=null; avoidWrongId=null; questionAnswered=false; quizRequired=0; quizCorrect=0; quizWrong=0; roundCompleted.clear();
   $('announcement').classList.remove('visible');
   clearInput();
@@ -388,6 +391,7 @@ function setMode(next) {
   $('menu').hidden = next!=='menu' && next!=='info';
   $('hud').hidden = !['playing','paused','quiz','upgrade','result'].includes(next);
   $('hud').inert = next !== 'playing';
+  $('healthVignette').hidden = $('hud').hidden;
   $('menu').inert = next === 'info';
   for (const screen of ['pause','quiz','upgrade','result','info']) {
     $(screen+'Panel').hidden = next !== (screen==='pause' ? 'paused' : screen);
@@ -426,12 +430,14 @@ function showMenu(){reset();setMode('menu');updateRecords();}
 $('start').addEventListener('click',()=>startGame(false));$('cowardStart').addEventListener('click',()=>startGame(true));$('retry').addEventListener('click',()=>startGame(cowardMode));
 $('pause').addEventListener('click',()=>{if(mode==='playing')setMode('paused');});$('resume').addEventListener('click',()=>setMode('playing'));$('quit').addEventListener('click',showMenu);$('home').addEventListener('click',showMenu);
 function showInfo(k,title,markup){$('infoKicker').textContent=k;$('infoTitle').textContent=title;$('infoBody').innerHTML=markup;setMode('info');}
-$('help').addEventListener('click',()=>showInfo('HOW TO PLAY','조작 방법','<ul><li><strong>이동:</strong> 화면 아무 곳에서나 손가락을 누르고 원하는 방향으로 드래그하세요. 떼면 멈춥니다.</li><li><strong>공격:</strong> 가장 가까운 몬스터에게 자동으로 분필을 던집니다.</li><li><strong>강화:</strong> 경험치를 모으면 레벨업에 도전합니다. 짝수 레벨로 올라갈 때는 퀴즈 없이 능력을 하나 선택하세요. 홀수 레벨로 올라갈 때는 전체 화학 문제를 무작위 순서로 풀고 요구된 문제를 모두 맞힌 후 능력을 선택합니다. 홀수 목표 레벨은 1문제를 맞히면 됩니다. 오답 후 다른 문제가 출제되며, 한 번의 도전에서 총 2회 틀리면 해당 필요 경험치를 소모하고 레벨업에 실패합니다. 강화는 이번 게임 내내 누적됩니다. 정답을 맞힌 퀴즈는 전체 문항을 모두 맞힐 때까지 다시 나오지 않습니다. 단, 오답 직후 남은 미정답 문항이 하나뿐이면 다른 복습 문항을 출제합니다. 레벨 5부터 황금빛 분필, 15부터 검붉은 분필, 20부터 캐릭터의 발광, 25부터 날개가 나타납니다. 레벨 10·15·20부터 필요 경험치는 기존의 2·3·4배로 증가합니다.</li><li><strong>목표:</strong> 체력이 남아 있는 동안 계속 플레이합니다. 몬스터 한 마리당 1점입니다.</li><li><strong>아이템:</strong> 필드 아이템은 자석, 구급상자, 폭탄 3종입니다. 자석은 필드의 모든 경험치 구슬을 끌어당깁니다. 폭탄은 주변 몬스터에게 범위 피해를 주며 5웨이브부터 5웨이브마다 강해집니다. 체력이 50 이하이면 근처에 구급상자가 생성되며, 획득하면 체력을 회복합니다. 피격 직후 1초 동안 추가 피해를 받지 않습니다. 레벨 10마다 부활 키트 1개를 획득하며, 체력이 0이 되면 자동으로 1개를 사용하여 최대 체력으로 부활합니다.</li><li><strong>난이도:</strong> 25초마다 웨이브가 진행되며, 웨이브와 영구 강화가 진행될수록 몬스터가 더 자주, 빠르게 등장합니다. 몬스터·보스·특수 몬스터의 체력은 기존 기준 대비 5웨이브부터 2배, 10웨이브부터 2.3배, 15웨이브부터 3배로 증가합니다.</li><li><strong>보스:</strong> 3웨이브마다 등장합니다. 일반 돌진, 3-5회 연속 돌진, 붉은 원을 예고한 점프·지진 공격과 붉은 궤적을 예고한 사방 탄 공격을 합니다. 연속 돌진은 구간마다 같은 거리를 이동하며 예고 중 플레이어를 조준하고 출발하면 방향이 고정됩니다. 사방 탄 예고는 0.5초입니다. 15웨이브부터 혼합 공격의 탄 예고는 0.3초이며, 연속 돌진 중 무작위 한 구간에서만 탄을 방사합니다. 붉은 표시에서 벗어나거나 탄 사이로 피하세요.</li><li><strong>특수 몬스터:</strong> 5웨이브부터 붉은 원으로 예고한 뒤 거대 시험지가 낙하합니다. 여러 마리가 등장하는 웨이브에는 한 마리만 가까이 먼저 등장하고 나머지는 무작위 시간차와 위치로 등장합니다. 보스와 같은 일반·연속 돌진, 점프·지진 공격 및 사방 탄 공격을 합니다. 15웨이브부터 점프 착지·일반 돌진·연속 돌진에 탄 방사를 결합한 혼합 공격을 합니다.</li><li>PC에서는 방향키 또는 WASD로 이동합니다.</li></ul>'));
+$('help').addEventListener('click',()=>showInfo('HOW TO PLAY','조작 방법','<ul><li><strong>이동:</strong> 화면 아무 곳에서나 손가락을 누르고 원하는 방향으로 드래그하세요. 떼면 멈춥니다.</li><li><strong>공격:</strong> 가장 가까운 몬스터에게 자동으로 분필을 던집니다.</li><li><strong>강화:</strong> 경험치를 모으면 레벨업에 도전합니다. 짝수 레벨로 올라갈 때는 퀴즈 없이 능력을 하나 선택하세요. 홀수 레벨로 올라갈 때는 전체 화학 문제를 무작위 순서로 풀고 요구된 문제를 모두 맞힌 후 능력을 선택합니다. 홀수 목표 레벨은 1문제를 맞히면 됩니다. 오답 후 다른 문제가 출제되며, 한 번의 도전에서 총 2회 틀리면 해당 필요 경험치를 소모하고 레벨업에 실패합니다. 강화는 이번 게임 내내 누적됩니다. 정답을 맞힌 퀴즈는 전체 문항을 모두 맞힐 때까지 다시 나오지 않습니다. 단, 오답 직후 남은 미정답 문항이 하나뿐이면 다른 복습 문항을 출제합니다. 레벨 5부터 황금빛 분필, 15부터 검붉은 분필, 20부터 캐릭터의 발광, 25부터 날개가 나타납니다. 레벨 10·15·20부터 필요 경험치는 기존의 2·3·4배로 증가합니다.</li><li><strong>목표:</strong> 체력이 남아 있는 동안 계속 플레이합니다. 몬스터 한 마리당 1점입니다.</li><li><strong>아이템:</strong> 필드 아이템은 자석, 구급상자, 폭탄 3종입니다. 획득하면 종류별 최대 3개까지 보관되며, 화면 하단 아이템창을 터치하면 1개를 사용합니다. 보관함이 가득 찬 아이템은 필드에 남습니다. 자석은 필드의 모든 경험치 구슬을 끌어당깁니다. 폭탄은 주변 몬스터에게 범위 피해를 주며 5웨이브부터 5웨이브마다 강해집니다. 체력이 50 이하이고 구급상자 보관함이 가득 차지 않으면 근처에 구급상자가 생성됩니다. 구급상자를 사용하면 최대 체력의 35%를 회복하며, 체력이 가득 차면 소모되지 않습니다. 체력이 부족할수록 화면 가장자리가 붉어집니다. 피격 직후 1초 동안 추가 피해를 받지 않습니다. 레벨 10마다 부활 키트 1개를 획득하며, 체력이 0이 되면 자동으로 1개를 사용하여 최대 체력으로 부활합니다.</li><li><strong>난이도:</strong> 25초마다 웨이브가 진행되며, 웨이브와 영구 강화가 진행될수록 몬스터가 더 자주, 빠르게 등장합니다. 몬스터·보스·특수 몬스터의 체력은 기존 기준 대비 5웨이브부터 2배, 10웨이브부터 2.3배, 15웨이브부터 3배로 증가합니다.</li><li><strong>보스:</strong> 3·6·9·12·15웨이브에 등장하며, 16웨이브부터 새 보스는 등장하지 않습니다. 이전 보스는 처치할 때까지 남을 수 있습니다. 일반 돌진, 3-5회 연속 돌진, 붉은 원을 예고한 점프·지진 공격과 붉은 궤적을 예고한 사방 탄 공격을 합니다. 연속 돌진은 구간마다 같은 거리를 이동하며 예고 중 플레이어를 조준하고 출발하면 방향이 고정됩니다. 돌진 예고는 구간마다 0.85초, 단독 사방 탄 예고는 0.5초입니다. 15웨이브부터 혼합 공격의 탄 예고는 0.3초이며, 연속 돌진 중 무작위 한 구간에서만 탄을 방사합니다. 붉은 표시에서 벗어나거나 탄 사이로 피하세요.</li><li><strong>특수 몬스터:</strong> 5웨이브부터 붉은 원으로 예고한 뒤 기존 몬스터 12종의 거대 모습 중 무작위 특수 몬스터가 낙하합니다. 16웨이브부터 보스 대신 특수 몬스터가 등장하며 일반 몬스터는 기존대로 출현합니다. 특수 몬스터는 기존 거대 시험지의 능력치를 기준으로 하되, 10웨이브부터 새로 등장하는 특수 몬스터의 체력은 기존 체력의 80%입니다. 여러 마리가 등장하는 웨이브에는 한 마리만 가까이 먼저 등장하고 나머지는 무작위 시간차와 위치로 등장합니다. 보스와 같은 일반·연속 돌진, 점프·지진 공격 및 사방 탄 공격을 합니다. 15웨이브부터 점프 착지·일반 돌진·연속 돌진에 탄 방사를 결합한 혼합 공격을 합니다.</li><li>PC에서는 방향키 또는 WASD로 이동합니다.</li></ul>'));
 window.showGameInstallHelp=()=>showInfo('INSTALL','홈 화면에 설치','<ol><li><strong>갤럭시 Chrome:</strong> 메뉴(⋮) → 앱 설치 또는 홈 화면에 추가.</li><li><strong>아이폰 Safari:</strong> 공유 메뉴 → 홈 화면에 추가 → 웹 앱으로 열기(표시될 경우).</li><li>홈 화면 아이콘으로 실행한 뒤 인터넷 연결을 끄고 다시 실행되는지 확인하세요.</li></ol><div class="note">최초 접속에는 HTTPS 웹 호스팅과 인터넷이 필요합니다. 캐시가 유지되면 이후 오프라인으로 플레이할 수 있습니다. 브라우저 저장 공간이 삭제되면 다시 접속해야 합니다.</div>');
 $('closeInfo').addEventListener('click',()=>setMode('menu'));
 function updateHUD() {
   $('hpText').textContent=Math.ceil(player.hp)+' / '+player.maxHp;
   $('hpBar').style.width=clamp(player.hp/player.maxHp*100,0,100)+'%';
+  updateHealthVignette();
+  updateFieldInventoryHUD();
   $('timer').textContent=fmt(time);
   $('kills').textContent=kills;
   $('level').textContent='LV. '+level;
@@ -440,6 +446,13 @@ function updateHUD() {
   $('wave').textContent=wave+1+' 웨이브';
   $('weaponInfo').textContent='분필 ×'+player.multi+' · 공격 '+Number(player.damage.toFixed(2))+' · 초당 '+Number(player.fireRate.toFixed(2))+'회';
   $('buffInfo').textContent='';
+}
+function updateHealthVignette() {
+  const missing=1-clamp(player.hp/player.maxHp,0,1);
+  const edge=$('healthVignette');
+  // Gradients are restricted to the edges; the centre is fully transparent.
+  edge.style.opacity=(.52*Math.pow(missing,1.35)).toFixed(3);
+  edge.style.color='hsl(356, '+Math.round(44+54*missing)+'%, 43%)';
 }
 function announce(message) {
   $('announcement').textContent=message;
@@ -725,6 +738,43 @@ const ITEMS = [
 let pickups = [];
 let itemClock = 12;
 
+// Keep stock separate from automatic revival kits and from field pickups.
+function updateFieldInventoryHUD() {
+  for(let kind=0;kind<ITEMS.length;kind++){
+    const n=player.fieldItems[kind],button=$('fieldItem'+kind);
+    $('fieldItemCount'+kind).textContent=n+'/'+FIELD_ITEM_LIMIT;
+    button.disabled=n===0;
+    button.setAttribute('aria-label',ITEMS[kind].label+' '+n+'개 보관, 터치하여 사용');
+  }
+}
+function useFieldItem(kind) {
+  if(mode!=='playing'||!Number.isInteger(kind)||!ITEMS[kind]||player.fieldItems[kind]<=0)return false;
+  if(kind===0&&player.hp>=player.maxHp){announce('체력이 가득 찼습니다');return false;}
+  player.fieldItems[kind]--;
+  ITEMS[kind].apply();
+  announce(ITEMS[kind].label+' 사용');
+  updateHUD();
+  return true;
+}
+for(let kind=0;kind<ITEMS.length;kind++){
+  const button=$('fieldItem'+kind),icon=$('fieldItemIcon'+kind).getContext('2d');
+  const {color,shape}=ITEMS[kind];
+  icon.fillStyle='#263345';icon.fillRect(0,0,22,22);
+  for(let row=0;row<shape.length;row++)for(let col=0;col<shape[row].length;col++){
+    if(shape[row][col]==='1')pixel(icon,3+col*3,2+row*3,3,3,color);
+  }
+  // A second finger can use an item while the first is dragging the canvas.
+  // Pointer activation consumes once; the following synthesized click must not.
+  button.addEventListener('pointerdown',event=>{
+    if(event.pointerType==='mouse'&&event.button!==0)return;
+    event.preventDefault();
+    useFieldItem(kind);
+  });
+  button.addEventListener('click',event=>{
+    if(!event.detail)useFieldItem(kind); // keyboard / assistive / programmatic activation
+  });
+}
+
 function heal(amount) {
   player.hp = Math.min(player.maxHp,player.hp+amount);
 }
@@ -791,7 +841,7 @@ function spawnItem() {
   }
 }
 function ensureEmergencyMedkit() {
-  if(player.hp>50||player.hp<=0) return;
+  if(player.hp>50||player.hp<=0||player.fieldItems[0]>=FIELD_ITEM_LIMIT) return;
   const existing=pickups.find(item=>item.emergency&&item.expires>time&&dist(item,player)<=135);
   if(existing) return;
   // One guaranteed nearby kit, separate from the normal random-item quota.
@@ -818,8 +868,9 @@ function updateItems(dt) {
     if (item.expires<=time || dist(item,player)>700) return false;
     if (dist(item,player)>13) return true;
     const definition = ITEMS[item.kind];
-    definition.apply();
-    announce(definition.label+' 획득');
+    if(player.fieldItems[item.kind]>=FIELD_ITEM_LIMIT)return true;
+    player.fieldItems[item.kind]++;
+    announce(definition.label+' 획득 ('+player.fieldItems[item.kind]+'/'+FIELD_ITEM_LIMIT+')');
     updateHUD();
     return false;
   });
@@ -871,26 +922,39 @@ function difficultyAt(elapsed,p=player) {
 }
 function waveNumberAt(elapsed) {return Math.max(1,Math.floor((elapsed+1e-8)/WAVE_SECONDS)+1);}
 function waveHealthFactor(waveNumber) {return waveNumber>=15?3:waveNumber>=10?2.3:waveNumber>=5?2:1;}
+const SPECIAL_HP_REDUCE_WAVE=10, SPECIAL_HP_SPAWN_FACTOR=.8;
+function scaledEnemyMaxHp(originalHp,waveNumber,spawnHpFactor=1) {
+  // Multiply the exact former integer max HP once, then round to an integer.
+  return Math.round(Math.round(originalHp*waveHealthFactor(waveNumber))*spawnHpFactor);
+}
 function enemyStats(base,elapsed,boss,profile=difficultyAt(elapsed)) {
   const originalHp=Math.round(base.hp*(boss?profile.bossHpMultiplier*0.5:profile.hpMultiplier)*(cowardMode?.5:1));
+  const spawnWave=waveNumberAt(elapsed);
+  const spawnHpFactor=base.special&&spawnWave>=SPECIAL_HP_REDUCE_WAVE?SPECIAL_HP_SPAWN_FACTOR:1;
   return {
-    hp:Math.round(originalHp*waveHealthFactor(waveNumberAt(elapsed))),
-    originalHp,
+    hp:scaledEnemyMaxHp(originalHp,spawnWave,spawnHpFactor),
+    originalHp,spawnHpFactor,
     speed:base.speed*profile.speedMultiplier*MONSTER_WALK_SPEED_MULTIPLIER*(cowardMode?.5:1),
     damage:base.damage*profile.damageMultiplier
   };
 }
-function createEnemy(type,x,y,profile=difficultyAt(time)) {
-  const base=MONSTERS[type];
-  const {hp,originalHp,speed,damage}=enemyStats(base,time,!!(base.boss||base.special),profile);
+function createEnemy(type,x,y,profile=difficultyAt(time),forceSpecial=false) {
+  const species=MONSTERS[type];
+  const special=forceSpecial||!!species.special;
+  const boss=!special&&!!species.boss;
+  // A variant changes appearance only. All special monsters keep the existing
+  // exam monster's HP, attack, movement, collision size, reward and patterns.
+  const base=special?MONSTERS[SPECIAL_TYPE]:species;
+  const {hp,originalHp,spawnHpFactor,speed,damage}=enemyStats(base,time,boss||special,profile);
   return {type,x,y,hp,maxHp:hp,speed,baseSpeed:base.speed,damage,r:base.r,xp:base.xp,
-    boss:!!base.boss,special:!!base.special,phase:rand(0,TAU),flash:0,turn:Math.random()<.5?1:-1,steer:0,style:base.style,
-    facing:1,dashState:'walk',dashTimer:1.4,originalHp,
-    ...(base.boss||base.special?{patternCooldown:rand(3.6,6.4),nextPattern:Math.random()<.5?'jump':'radial'}:{})};
+    boss,special,phase:rand(0,TAU),flash:0,turn:Math.random()<.5?1:-1,steer:0,style:base.style,
+    facing:1,dashState:'walk',dashTimer:1.4,originalHp,spawnHpFactor,
+    ...(special?{name:specialMonsterName(type)}:{}),
+    ...(boss||special?{patternCooldown:rand(3.6,6.4),nextPattern:Math.random()<.5?'jump':'radial'}:{})};
 }
 function applyWaveHealth(enemy,waveNumber) {
   if(enemy.dead||enemy.originalHp===undefined)return;
-  const nextMax=Math.round(enemy.originalHp*waveHealthFactor(waveNumber));
+  const nextMax=scaledEnemyMaxHp(enemy.originalHp,waveNumber,enemy.spawnHpFactor??1);
   if(nextMax===enemy.maxHp)return;
   // Preserve the existing fraction of health, not the raw loss or a full heal.
   enemy.hp=enemy.hp/enemy.maxHp*nextMax;
@@ -906,6 +970,7 @@ function reservePrioritySlot(limit=MAX_ENEMIES){
 }
 function spawn(type,boss=false,near=false,profile=difficultyAt(time)) {
   if(MONSTERS[type]?.special)return false; // only the scheduled fall creates special enemies
+  if((boss||MONSTERS[type]?.boss)&&waveNumberAt(time)>=BOSS_END_WAVE)return false;
   const limit=MAX_ENEMIES-specialDrops.length;
   if (enemies.length>=limit && !boss) return false;
   // Preserve a slot for the special even in a pathological all-boss field.
@@ -948,13 +1013,15 @@ function revealSpecialDrop(drop) {
   const landing=findSpecialLanding(drop.near);
   if(!landing)return false;
   Object.assign(drop,landing,{warnUntil:time+SPECIAL_WARNING,landAt:time+SPECIAL_WARNING+SPECIAL_FALL});
-  announce('특수 몬스터 낙하!');
+  announce(specialMonsterName(drop.type)+' 낙하!');
   return true;
 }
 function scheduleSpecialDrop(near=true,delay=0){
   if(wave+1<16&&(specialDrops.length||hasSpecial()))return false;
   if(!reservePrioritySlot(MAX_ENEMIES-specialDrops.length))return false;
-  const drop={near,warnAt:time+delay,retry:0};
+  // Pick once, at scheduling; the announced, falling and landed types match.
+  const type=SPECIAL_VARIANT_TYPES[Math.floor(Math.random()*SPECIAL_VARIANT_TYPES.length)];
+  const drop={type,near,warnAt:time+delay,retry:0};
   if(delay<=0&&!revealSpecialDrop(drop))drop.warnAt=time+.35;
   specialDrops.push(drop);
   return true;
@@ -981,7 +1048,7 @@ function updateSpecialDrop(profile){
     const {x,y}=drop;
     specialDrops.splice(specialDrops.indexOf(drop),1);
     if((wave+1<16&&hasSpecial())||!reservePrioritySlot(MAX_ENEMIES-specialDrops.length))continue;
-    enemies.push(createEnemy(SPECIAL_TYPE,x,y,profile));
+    enemies.push(createEnemy(drop.type,x,y,profile,true));
     // Arrival itself remains visual only, distinct from the subsequent jump attack.
     effects.push({ring:true,x,y,r:SPECIAL_RADIUS,life:.32,max:.32,color:'#dc4257'});
     for(let i=0;i<12;i++){
@@ -1021,7 +1088,7 @@ function drawFallingSpecial(ox,oy){
   if(specialDrop.x===undefined||time<specialDrop.warnUntil)continue;
   const progress=clamp((time-specialDrop.warnUntil)/SPECIAL_FALL,0,1);
   const height=58*(1-progress*progress);
-  drawMonster(ctx,{type:SPECIAL_TYPE,special:true,airborne:true,phase:0,flash:0},specialDrop.x-ox,specialDrop.y-oy-height,gameTick);
+  drawMonster(ctx,{type:specialDrop.type,special:true,airborne:true,phase:0,flash:0},specialDrop.x-ox,specialDrop.y-oy-height,gameTick);
   }
 }
 
@@ -1074,7 +1141,7 @@ function prepareBossDashLeg(enemy) {
   enemy.dashDistance=plan.zigzag?CHAIN_DASH.distance:enemy.dashSpeed*BOSS_CHARGE.dash;
   enemy.dashDuration=enemy.dashDistance/enemy.dashSpeed;
   const burst=plan.radial&&!plan.radialFired&&plan.leg===plan.radialLeg;
-  enemy.dashWarning=burst?PATTERN.comboRadialWarning:BOSS_CHARGE.windup;
+  enemy.dashWarning=BOSS_CHARGE.windup;
   enemy.dashTimer=enemy.dashWarning;
   enemy.dashState='windup';
   enemy.dashRays=burst?radialDirections(rand(0,TAU)):null;
@@ -1179,7 +1246,7 @@ function drawBossLane(enemy,x,y) {
   ctx.setLineDash([5,4]);
   ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x+enemy.dashX*length,y+enemy.dashY*length);ctx.stroke();
   ctx.restore();
-  if(enemy.dashRays)drawRadialLanes(enemy.dashRays,x,y);
+  if(enemy.dashRays&&enemy.dashTimer<=PATTERN.comboRadialWarning+1e-8)drawRadialLanes(enemy.dashRays,x,y);
 }
 
 // All incoming attacks use the same invulnerability and revival rules as contact.
@@ -1192,6 +1259,7 @@ function damagePlayer(amount) {
     if(player.reviveKits>0){player.reviveKits--;player.hp=player.maxHp;player.inv=1;announce('부활!');updateHUD();}
     else {endGame();return true;}
   }
+  updateHealthVignette();
   ensureEmergencyMedkit();
   return true;
 }
@@ -1473,7 +1541,10 @@ function update(dt){
    scheduleSpecialGroup(count);
  }
  updateSpecialDrop(difficulty);
- if (wave+1>=nextBossWave) {
+ // After wave 15 no new bosses are queued, even if a prior spawn failed.
+ // Existing living bosses and ordinary monsters are not removed.
+ if(wave+1>=BOSS_END_WAVE)nextBossWave=Infinity;
+ else if (wave+1>=nextBossWave) {
    const bossType=BOSS_ROTATION[(nextBossWave/(BOSS_WAVE_INTERVAL)-1)%BOSS_ROTATION.length];
    if(spawn(bossType,true,false,difficulty)) {
      announce(nextBossWave+' 웨이브 · '+MONSTERS[bossType].name+' 등장!');
